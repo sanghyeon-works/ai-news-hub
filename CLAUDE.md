@@ -1,0 +1,76 @@
+# AI 뉴스 허브 — 작업 인수인계 (Claude 세션용)
+
+다른 PC/노트북의 Claude 세션이 이어서 작업할 수 있도록 지금까지의 변경 내용과 방향성을 정리한 문서.
+사용법·설치법 자체는 [README.md](README.md) 에 있으니 여기서는 **맥락·결정·남은 일**만 다룬다.
+(최종 갱신: 2026-10-28)
+
+## 프로젝트 한 줄 요약
+
+OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시간마다 자동 수집**해
+웹 대시보드로 보여주는 Node.js(Express) 서버. DB 는 Node 내장 `node:sqlite` (별도 설치 없음).
+
+- 실행: `npm install` → `npm start` → http://localhost:3000
+- 수집만 1회: `npm run collect`
+- 요구: **Node 22.5 이상** (개발은 Node 24.19)
+
+## 최종 목표 (사용자 방향성)
+
+1. **갤럭시 탭에서 서버를 상시 실행** (Termux → proot-distro 우분투 안에서 Node + 서버)
+2. **휴대폰(다른 와이파이/LTE)에서 접속** → Tailscale 사용. 기기마다 고정 `100.x.x.x` 주소라
+   휴대폰·탭의 네트워크가 바뀌어도 같은 주소로 접속됨. 포트포워딩·공개 터널은 비추천
+   (대시보드에 인증이 없어 "지금 수집" 버튼까지 누구나 누를 수 있음).
+3. **유튜브 영상을 한국어로 요약해서 보여주기** — API 키 없이 **사용자의 Claude Pro 구독**으로
+   (`claude -p` CLI 호출). → 구현 완료, PC 에서 검증됨. 탭 환경은 아직 미검증.
+
+## 수집 기준 (자주 헷갈리는 부분)
+
+- **키워드/주제 필터는 없다.** `src/sources.js` 에 `enabled: true` 로 등록된 소스의 새 글을 **전부** 가져옴.
+  제목에 "AI" 가 있는지 여부는 무관. 그래서 GitHub Blog 처럼 범용 소스는 AI 무관 글도 섞임.
+- 형식 조건만 있음: RSS 는 링크 있는 글만, 스크래핑(Anthropic)은 제목 3자 이상·최대 40개.
+- 중복 제거: `소스ID::guid(또는 링크)` 를 PK 로 `INSERT OR IGNORE`.
+- 보관: 발행일(없으면 수집시각) 기준 90일 지나면 삭제(`prune`).
+- 비활성 소스: xAI(403 봇차단), Meta AI(RSS 400), Threads(공개 RSS/무료 API 없음).
+
+## 2026-10-28 작업 내역 (유튜브 AI 요약 기능)
+
+| 파일 | 변경 |
+|------|------|
+| `src/summarizer.js` (신규) | `summarize: true` 소스의 요약 대기 글을 `claude -p --model haiku --tools "" --no-session-persistence --output-format text` 로 요약. 프롬프트는 stdin 으로 전달, cwd 는 OS 임시폴더(프로젝트 CLAUDE.md 를 읽지 않게). Windows 는 `claude.cmd` 라 shell 경유(인자 고정값을 한 줄 문자열로 → DEP0190 경고 회피). 동시 실행 잠금, 실패 시 그 회차 즉시 중단. |
+| `src/storage.js` | `ensureColumn()` 마이그레이션으로 `content`(요약용 원문), `ai_summary`, `ai_status`(null/done/skip/error), `ai_tries` 컬럼 추가. 기존 글의 비어 있는 summary/content 백필. `pendingSummaries / saveSummary / markSummary / summaryStats` 추가. 검색에 `ai_summary` 포함. `/api/items` 응답에서 `content` 제외. |
+| `src/collector.js` | **버그 수정**: 유튜브 설명이 `<media:group><media:description>` 안에 있어 기존엔 summary 가 비어 있었음 → `mediaDescriptionOf()` 로 추출. 줄바꿈 살린 원문을 `content` 로 저장(`plain()`, 최대 5000자). |
+| `src/sources.js` | 유튜브 3개 채널에 `summarize: true`. 필드 설명 주석 추가. |
+| `src/server.js` / `scheduler.js` / `collect-once.js` | 수집 후 `summarizePending()` 이어서 실행. 서버 시작 시 밀린 요약 처리. `/api/refresh` 는 응답 먼저 보내고 요약은 백그라운드. `/api/status` 에 `summary` 현황 추가. |
+| `public/app.js`, `styles.css` | 카드에 "AI 요약" 박스(있으면 원래 설명 대신 표시), 사이드 상자에 "AI 요약 n건 완료 · 대기 n". |
+| `README.md`, `.env.example` | AI 요약 설명, 환경변수, **갤럭시 탭 설치 가이드**(proot 우분투·Claude Code 로그인·Termux:Boot 자동시작·Tailscale) 추가. |
+
+환경변수: `AI_SUMMARY`(on/off), `CLAUDE_BIN`, `SUMMARY_MODEL`(기본 haiku), `SUMMARY_MAX_PER_RUN`(기본 5).
+
+검증: PC(Windows, Claude Code 2.1.x Pro 로그인)에서 `npm run collect` → 9건 요약 성공, 대시보드 표시 확인.
+
+## 중요한 결정 / 제약 — 이어서 작업할 때 지킬 것
+
+- **영상 자막은 사용하지 않는다.** 유튜브 player API 를 안드로이드 앱 클라이언트로 위장해 자막을 받는 방식을
+  시도했으나 Claude Code 안전 검사(봇 차단 우회)에 막혔고 그 방향은 포기함. 공식 Data API 로는 남의 영상
+  자막을 받을 수 없음. → 요약 원문은 **공식 RSS 의 제목 + 설명**만. 설명이 짧은(링크 제외 40자 미만) 영상은
+  `skip`. 자막 기반 요약을 원하면 사용자가 yt-dlp 등을 직접 판단해 도입해야 함(정책 리스크 안내 필요).
+- **구독 사용량 보호**: Pro 한도는 claude.ai·다른 Claude Code 사용과 공유. 그래서 Haiku 기본, 회차당 5건,
+  실패 시 즉시 중단, 최대 3회 재시도. 이 보수적 기본값을 함부로 늘리지 말 것.
+- Claude Code 는 Termux 에서 직접 안 돌 가능성이 높음(glibc 없음) → **proot-distro 우분투 안에서**
+  서버와 claude 를 함께 실행하는 구조. 공식 지원 환경은 아님.
+
+## 남은 일 / 다음 후보
+
+- [ ] **갤럭시 탭 실제 설치 검증** (README "갤럭시 탭에서 상시 운영" 순서). 특히 proot 안 Claude Code 설치·로그인,
+      Termux:Boot 스크립트의 PATH(`~/.local/bin`), 안드로이드 백그라운드 종료 여부.
+- [ ] `ai-news-hub.zip` 이 git 추적 대상에 들어갈 수 있음 → `.gitignore` 에 `*.zip` 추가 검토.
+- [ ] 아직 커밋 없음 (origin: `shju0924-ai/ai-news-hub`). 커밋/푸시는 사용자 요청 시에만.
+- [ ] 선택: GeekNews(news.hada.io RSS) 소스 추가, 범용 소스용 AI 키워드 필터 — 사용자에게 제안만 해 둔 상태.
+- [ ] 기존 동작 메모: OpenAI·HF 피드가 수백~천여 건을 내려줘서 매 수집마다 대량 insert 후 90일 prune 으로
+      대량 삭제가 반복됨(신규 건수 숫자가 부풀려 보임). 필요하면 수집 단계에서 90일 이전 글을 미리 거르기.
+
+## 다른 노트북에서 이어서 할 때
+
+1. `git clone` 후 `npm install`. `data/` 는 gitignore 라 DB 는 새로 생성되고 첫 실행 시 자동 수집됨.
+2. AI 요약을 쓰려면 그 PC 에 Claude Code 설치 + Pro 로그인 필요 (`echo hi | claude -p --model haiku` 로 확인).
+   요약 없이 개발만 할 땐 `AI_SUMMARY=off npm start` (PowerShell: `$env:AI_SUMMARY="off"; npm start`).
+3. 사용자 소통은 한국어. 사용자는 단계별 설명과 복사해 쓸 수 있는 명령을 선호.

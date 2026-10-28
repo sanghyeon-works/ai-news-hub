@@ -1,0 +1,216 @@
+// 소스별 수집기: RSS/Atom 파싱 + RSS 없는 사이트 스크래핑
+import Parser from 'rss-parser';
+import * as cheerio from 'cheerio';
+import { enabledSources } from './sources.js';
+import { saveItems, startRun, finishRun, prune } from './storage.js';
+
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/124.0 Safari/537.36 AI-News-Hub/1.0';
+
+const rss = new Parser({
+  timeout: 15000,
+  headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*' },
+  customFields: {
+    item: [
+      ['media:group', 'mediaGroup'],
+      ['media:description', 'mediaDescription'],
+    ],
+  },
+});
+
+function toEpoch(dateStr) {
+  if (!dateStr) return null;
+  const t = Date.parse(dateStr);
+  return Number.isNaN(t) ? null : t;
+}
+
+// author 가 문자열이 아니라 객체({name}) 인 피드가 있어 안전하게 문자열로 변환
+function authorOf(it) {
+  const a = it.creator || it.author || it['dc:creator'];
+  if (!a) return null;
+  if (typeof a === 'string') return a.trim() || null;
+  if (typeof a === 'object') return (a.name || a._ || null);
+  return null;
+}
+
+function clean(text, max = 400) {
+  if (!text) return null;
+  const s = String(text).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+// 요약용 원문: HTML 만 걷어내고 줄바꿈은 살림
+function plain(text, max = 5000) {
+  if (!text) return null;
+  const s = String(text).replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (!s) return null;
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+// YouTube 피드는 설명이 <media:group><media:description> 안에 들어 있음
+function mediaDescriptionOf(it) {
+  const d = it.mediaDescription || it.mediaGroup?.['media:description']?.[0];
+  return typeof d === 'string' ? d : (d?._ || null);
+}
+
+// ── RSS/Atom ───────────────────────────────────────────────
+async function collectRss(source) {
+  const feed = await rss.parseURL(source.url);
+  return (feed.items || []).map((it) => {
+    const guid = it.guid || it.id || it.link;
+    const mediaDesc = mediaDescriptionOf(it);
+    const summary =
+      clean(it.contentSnippet) ||
+      clean(mediaDesc) ||
+      clean(it['content:encodedSnippet']) ||
+      clean(it.summary) ||
+      clean(it.content);
+    return {
+      id: `${source.id}::${guid || it.link}`,
+      source_id: source.id,
+      source_name: source.name,
+      category: source.category,
+      title: clean(it.title, 300) || '(제목 없음)',
+      link: it.link,
+      author: authorOf(it),
+      summary,
+      content: plain(mediaDesc || it['content:encoded'] || it.content || it.summary),
+      published_at: toEpoch(it.isoDate || it.pubDate),
+    };
+  }).filter((it) => it.link);
+}
+
+// ── RSS 없는 사이트 스크래핑 ───────────────────────────────
+// 두 가지 방식 지원 (source 설정에 따라 자동 선택):
+//   1) 셀렉터 방식(권장): itemSelector 로 각 항목(또는 제목 요소)을 고르고,
+//        - titleSelector 있으면 그 안의 텍스트를, 없으면 항목 자체 텍스트를 제목으로.
+//        - linkSelector 있으면 그 안의 <a>, 없으면 항목이 <a>면 자기 자신,
+//          아니면 가장 가까운 상위 <a> → 내부 첫 <a> 순으로 링크를 찾음.
+//      (Anthropic 처럼 제목에 data-component 같은 안정적 표식이 있을 때 깔끔함)
+//   2) 링크패턴 방식(fallback): linkPattern 에 맞는 href 링크를 글로 추출.
+async function collectScrape(source) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  let html;
+  try {
+    const res = await fetch(source.url, {
+      headers: { 'User-Agent': UA, Accept: 'text/html' },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    html = await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const $ = cheerio.load(html);
+  const base = source.base || source.url;
+  const linkRe = source.linkPattern ? new RegExp(source.linkPattern) : null;
+  const seen = new Set();
+  const items = [];
+
+  const push = (href, titleRaw) => {
+    if (!href) return;
+    let abs, path;
+    try {
+      const u = new URL(href, base);
+      abs = u.toString();
+      path = u.pathname;
+    } catch {
+      return;
+    }
+    if (linkRe && !linkRe.test(path)) return; // 패턴이 지정된 경우만 필터
+    if (seen.has(abs)) return;
+    seen.add(abs);
+
+    const title = (titleRaw || '').replace(/\s+/g, ' ').trim();
+    if (!title || title.length < 3) return;
+
+    items.push({
+      id: `${source.id}::${abs}`,
+      source_id: source.id,
+      source_name: source.name,
+      category: source.category,
+      title: title.length > 300 ? title.slice(0, 300) + '…' : title,
+      link: abs,
+      author: null,
+      summary: null,
+      published_at: null, // 목록 스크래핑은 날짜가 없는 경우가 많음 → 수집 시각 사용
+    });
+  };
+
+  if (source.itemSelector) {
+    // 1) 셀렉터 방식
+    $(source.itemSelector).each((_, el) => {
+      const $el = $(el);
+      let $a;
+      if (source.linkSelector) $a = $el.find(source.linkSelector).first();
+      else if ($el.is('a[href]')) $a = $el;
+      else {
+        $a = $el.closest('a[href]');
+        if (!$a.length) $a = $el.find('a[href]').first();
+      }
+      const titleRaw = source.titleSelector
+        ? $el.find(source.titleSelector).first().text()
+        : $el.text();
+      push($a.attr('href'), titleRaw);
+    });
+  } else {
+    // 2) 링크패턴 방식 (fallback)
+    $('a[href]').each((_, el) => {
+      push($(el).attr('href'), $(el).attr('aria-label') || $(el).text());
+    });
+  }
+
+  return items.slice(0, 40);
+}
+
+async function collectSource(source) {
+  if (source.type === 'scrape') return collectScrape(source);
+  return collectRss(source);
+}
+
+// 전체 수집 1회 실행
+export async function collectAll({ quiet = false } = {}) {
+  const sources = enabledSources();
+  const runId = startRun();
+  const detail = [];
+  let newCount = 0;
+  let ok = 0;
+  let err = 0;
+
+  const log = (...a) => { if (!quiet) console.log(...a); };
+  log(`\n[${new Date().toLocaleString('ko-KR')}] 수집 시작 — 소스 ${sources.length}개`);
+
+  const results = await Promise.allSettled(
+    sources.map(async (s) => {
+      const items = await collectSource(s);
+      const inserted = saveItems(items);
+      return { source: s, fetched: items.length, inserted };
+    })
+  );
+
+  for (let i = 0; i < results.length; i++) {
+    const s = sources[i];
+    const r = results[i];
+    if (r.status === 'fulfilled') {
+      ok += 1;
+      newCount += r.value.inserted;
+      detail.push({ id: s.id, name: s.name, ok: true, fetched: r.value.fetched, new: r.value.inserted });
+      log(`  ✓ ${s.name.padEnd(28)} 받음 ${String(r.value.fetched).padStart(3)} · 신규 ${r.value.inserted}`);
+    } else {
+      err += 1;
+      const msg = r.reason?.message || String(r.reason);
+      detail.push({ id: s.id, name: s.name, ok: false, error: msg });
+      log(`  ✗ ${s.name.padEnd(28)} 실패: ${msg}`);
+    }
+  }
+
+  const pruned = prune(90);
+  finishRun(runId, { newCount, okSources: ok, errSources: err, detail });
+  log(`수집 완료 — 신규 ${newCount}건 · 성공 ${ok} · 실패 ${err}${pruned ? ` · 정리 ${pruned}건` : ''}`);
+
+  return { newCount, ok, err, detail };
+}

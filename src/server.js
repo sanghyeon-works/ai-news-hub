@@ -1,0 +1,83 @@
+// Express 서버: 대시보드 + API 제공, 서버 내부에서 2시간마다 자동 수집
+import express from 'express';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { collectAll } from './collector.js';
+import { startScheduler } from './scheduler.js';
+import { summarizePending, summaryStatus } from './summarizer.js';
+import { getItems, sourceStats, countItems, lastRun } from './storage.js';
+import { SOURCES, CATEGORIES } from './sources.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const app = express();
+const PORT = process.env.PORT || 3000;
+const CRON = process.env.CRON || '0 */2 * * *'; // 기본: 2시간마다
+
+app.use(express.static(resolve(__dirname, '..', 'public')));
+
+// 뉴스 목록 (필터: category, source, q, limit, offset)
+app.get('/api/items', (req, res) => {
+  const { category, source, q } = req.query;
+  const limit = Math.min(parseInt(req.query.limit) || 100, 300);
+  const offset = parseInt(req.query.offset) || 0;
+  const items = getItems({ category, source_id: source, q, limit, offset });
+  res.json({ items, total: countItems() });
+});
+
+// 소스 목록 + 소스별 수집 통계
+app.get('/api/sources', (req, res) => {
+  const stats = sourceStats();
+  const byId = Object.fromEntries(stats.map((s) => [s.source_id, s]));
+  const sources = SOURCES.map((s) => ({
+    id: s.id,
+    name: s.name,
+    category: s.category,
+    type: s.type,
+    homepage: s.homepage,
+    enabled: !!(s.enabled && s.url),
+    count: byId[s.id]?.count || 0,
+    latest: byId[s.id]?.latest || null,
+  }));
+  res.json({ sources, categories: CATEGORIES });
+});
+
+// 상태 (총 개수, 마지막 수집 결과, 수집 주기)
+app.get('/api/status', (req, res) => {
+  const run = lastRun();
+  let detail = [];
+  try { detail = JSON.parse(run?.detail || '[]'); } catch { /* ignore */ }
+  res.json({
+    total: countItems(),
+    cron: CRON,
+    summary: summaryStatus(),
+    lastRun: run ? { ...run, detail } : null,
+  });
+});
+
+// 수동 '지금 수집'
+let refreshing = false;
+app.post('/api/refresh', async (req, res) => {
+  if (refreshing) return res.status(409).json({ error: '이미 수집이 진행 중입니다.' });
+  refreshing = true;
+  try {
+    const r = await collectAll({ quiet: true });
+    res.json({ ok: true, ...r });
+    summarizePending().catch((e) => console.error('[AI 요약 오류]', e)); // 응답은 먼저 보내고 요약은 뒤에서
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  } finally {
+    refreshing = false;
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`\n🗞️  AI 뉴스 허브  →  http://localhost:${PORT}`);
+  console.log(`    수집 주기(cron): ${CRON}  (CRON 환경변수로 변경 가능)`);
+  if (countItems() === 0) {
+    console.log('    DB 가 비어 있어 최초 수집을 실행합니다…');
+    collectAll().then(() => summarizePending()).catch((e) => console.error(e));
+  } else {
+    summarizePending().catch((e) => console.error('[AI 요약 오류]', e)); // 밀린 요약 처리
+  }
+  startScheduler(CRON);
+});

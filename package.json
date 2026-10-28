@@ -1,0 +1,20 @@
+{
+  "name": "ai-news-hub",
+  "version": "1.0.0",
+  "description": "AI 뉴스 허브 - OpenAI/Anthropic/Google/GitHub/YouTube 등 여러 소스를 2시간마다 모아 웹 대시보드로 보여주는 Node.js 서버",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "collect": "node src/collect-once.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "express": "^4.21.2",
+    "node-cron": "^3.0.3",
+    "rss-parser": "^3.13.0"
+  }
+}

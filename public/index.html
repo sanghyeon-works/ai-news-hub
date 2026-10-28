@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI 뉴스 허브</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗞️</text></svg>" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🗞️</span>
+      <div>
+        <h1>AI 뉴스 허브</h1>
+        <p class="sub" id="statusline">불러오는 중…</p>
+      </div>
+    </div>
+    <div class="actions">
+      <div class="search">
+        <input id="search" type="search" placeholder="제목·내용 검색…" autocomplete="off" />
+      </div>
+      <button id="refreshBtn" class="btn">↻ 지금 수집</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs"></nav>
+
+  <main class="layout">
+    <section class="feed" id="feed">
+      <div class="placeholder">불러오는 중…</div>
+    </section>
+
+    <aside class="side">
+      <h2>소스</h2>
+      <div class="sourcelist" id="sourcelist"></div>
+      <div class="runbox" id="runbox"></div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
