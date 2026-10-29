@@ -13,7 +13,13 @@ export function runClaude(prompt, { model = 'haiku', timeoutMs = 120000 } = {}) 
   // --tools "" : 도구 없이 답만 받음. Windows 는 shell 경유라 빈 인자를 따옴표로 감싸야 함
   const args = ['-p', '--model', model, '--tools', IS_WIN ? '""' : '', '--no-session-persistence', '--output-format', 'text'];
   return new Promise((resolve, reject) => {
-    const opts = { cwd: tmpdir(), windowsHide: true }; // 프로젝트 CLAUDE.md 등을 읽지 않도록 빈 위치에서 실행
+    const opts = {
+      cwd: tmpdir(), // 프로젝트 CLAUDE.md 등을 읽지 않도록 빈 위치에서 실행
+      windowsHide: true,
+      // 자동 업데이트 끔: 32비트 탭은 순수 JS 마지막 버전(2.1.112)에 고정해야 하는데, 업데이트되면
+      // 네이티브(arm64/x64 전용) 버전이 깔려 번역·요약이 멈춤. 서버를 어떻게 켜든 항상 적용되도록 여기서 지정
+      env: { ...process.env, DISABLE_AUTOUPDATER: '1' },
+    };
     // Windows 의 claude 는 .cmd 래퍼라 shell 경유. 인자는 고정값이라 한 줄로 합쳐 넘김
     const child = IS_WIN
       ? spawn(`"${CLAUDE_BIN}" ${args.join(' ')}`, { ...opts, shell: true })

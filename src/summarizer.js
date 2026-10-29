@@ -36,6 +36,14 @@ function usefulText(content) {
     .join('\n');
 }
 
+// 요약 대기 글을 읽고 결과를 쓰는 곳. 기본은 이 기기의 DB,
+// 다른 기기 서버를 대신 처리할 땐 src/remote-ai.js 가 HTTP 로 같은 함수들을 넘겨줌
+export const localSummaryStore = {
+  pendingSummaries: (limit) => pendingSummaries(summarizeSourceIds(), limit),
+  saveSummary,
+  markSummary,
+};
+
 function buildPrompt(item, text) {
   return [
     '아래는 유튜브 영상의 제목과 설명이다. 이 영상이 무엇에 관한 내용인지 한국어로 요약해라.',
@@ -53,30 +61,30 @@ function buildPrompt(item, text) {
 
 // 요약 대기 글을 최신순으로 MAX_PER_RUN 개까지 처리. 동시에 두 번 돌지 않음.
 let running = false;
-export async function summarizePending({ quiet = false } = {}) {
+export async function summarizePending({ quiet = false, store = localSummaryStore } = {}) {
   if (!ENABLED || running) return { done: 0, skipped: 0, failed: 0 };
   running = true;
   const log = (...a) => { if (!quiet) console.log(...a); };
   const result = { done: 0, skipped: 0, failed: 0 };
   try {
-    const items = pendingSummaries(summarizeSourceIds(), MAX_PER_RUN);
+    const items = await store.pendingSummaries(MAX_PER_RUN);
     if (!items.length) return result;
     log(`[AI 요약] ${items.length}건 시작 (모델: ${MODEL})`);
 
     for (const item of items) {
       const text = usefulText(item.content);
       if (text.length < MIN_CONTENT) {
-        markSummary(item.id, 'skip');
+        await store.markSummary(item.id, 'skip');
         result.skipped += 1;
         continue;
       }
       try {
         const summary = await runClaude(buildPrompt(item, text), { model: MODEL, timeoutMs: TIMEOUT_MS });
-        saveSummary(item.id, summary);
+        await store.saveSummary(item.id, summary);
         result.done += 1;
         log(`  ✓ ${item.title.slice(0, 50)}`);
       } catch (e) {
-        markSummary(item.id, 'error');
+        await store.markSummary(item.id, 'error');
         result.failed += 1;
         // 한도 초과·로그인 만료 등은 남은 글도 똑같이 실패하므로 이번 회차는 중단
         log(`  ✗ ${item.title.slice(0, 50)} — ${e.message}`);

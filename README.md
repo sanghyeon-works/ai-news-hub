@@ -111,44 +111,62 @@ PORT=8080 CRON="0 * * * *" npm start
 
 ## 갤럭시 탭(안드로이드)에서 상시 운영
 
-Claude Code 는 Termux 에서 바로 돌지 않으므로, Termux 안에 **우분투(proot-distro)** 를 띄우고
-그 안에서 서버와 Claude Code 를 함께 실행합니다. (공식 지원 환경은 아니므로 막히면 이슈 메모)
+탭의 **Termux 안에서 바로** 서버와 Claude Code 를 실행합니다(우분투/proot 불필요).
+실제 운영 기기: **SM-P585 (갤럭시 탭 A 10.1, 2016, 안드로이드 32비트)** 에서 확인한 순서입니다.
 
-1. **F-Droid** 에서 **Termux**, **Termux:Boot** 설치 (플레이스토어 버전은 쓰지 말 것)
-2. Termux 에서 우분투 설치·진입
+> **32비트 탭 주의**: 최신 Claude Code(2.1.113~)는 arm64/x64 전용 네이티브 프로그램이라 32비트에서 안 돕니다.
+> 그래서 **순수 JS 로 된 마지막 버전 2.1.112 에 고정**해서 씁니다(비공식 우회). 자동 업데이트되면 멈추므로
+> `DISABLE_AUTOUPDATER=1` 이 필요합니다 — 서버가 claude 를 부를 땐 코드(`src/claude.js`)가 항상 켜 줍니다.
+> 64비트 탭이면 2.1.112 고정 없이 최신 버전을 설치해도 됩니다. (`uname -m` 이 `aarch64` 면 64비트)
+
+1. **F-Droid** 에서 **Termux**, **Termux:Boot** 설치 (플레이스토어 버전 X, 둘 다 같은 곳에서 받을 것).
+   Termux:Boot 는 설치 후 **한 번 열었다 닫기**. 플레이스토어에서 **Tailscale** 설치.
+2. (Termux) 패키지 최신화 + Node·git 설치 — `pkg update` 만 하면 라이브러리가 낡아 node 가 `CANNOT LINK` 오류를 냄
    ```bash
-   pkg update && pkg install proot-distro && proot-distro install ubuntu
-   proot-distro login ubuntu
+   pkg update && pkg upgrade -y
+   pkg install -y nodejs-lts git
    ```
-3. (우분투 안) Node 24 + 도구 설치
+3. (Termux) Claude Code 2.1.112 설치 후 **Pro 계정으로 로그인** — 표시되는 주소를 탭 브라우저에서 열어 승인
    ```bash
-   apt update && apt install -y curl git ca-certificates
-   curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && apt install -y nodejs
-   ```
-4. (우분투 안) Claude Code 설치 후 **Pro 계정으로 로그인** — 표시되는 주소를 탭 브라우저에서 열어 승인
-   ```bash
-   curl -fsSL https://claude.ai/install.sh | bash     # 안 되면: npm install -g @anthropic-ai/claude-code
+   npm install -g --omit=optional @anthropic-ai/claude-code@2.1.112
+   echo 'export DISABLE_AUTOUPDATER=1' >> ~/.bashrc && source ~/.bashrc
    claude                                            # 로그인 후 /exit
    echo "안녕" | claude -p --model haiku             # 답이 나오면 성공
    ```
-5. (우분투 안) 프로젝트 받고 실행 — PC 에서 최신 코드를 GitHub 에 push 해 둔 상태여야 함
+4. (Termux) 프로젝트 받고 실행 — 저장소가 비공개라 GitHub **읽기 전용 fine-grained 토큰**(Contents: Read-only)을
+   비밀번호 자리에 입력
    ```bash
+   git config --global credential.helper store
    git clone https://github.com/shju0924-ai/ai-news-hub.git ~/ai-news-hub
-   cd ~/ai-news-hub && npm install
-   npm start
+   cd ~/ai-news-hub && npm install && npm start
    ```
-   나중에 PC 에서 고친 코드를 반영할 땐 `cd ~/ai-news-hub && git pull && npm install` 후 서버 재시작.
-   (저장소가 비공개면 clone 할 때 GitHub 아이디와 **Personal Access Token**(비밀번호 대신)을 입력)
-6. **꺼지지 않게**: 설정 → 애플리케이션 → Termux → 배터리 **제한 없음**, 삼성 디바이스 케어에서
+   PC 에서 고친 코드 반영: `cd ~/ai-news-hub && git pull && npm install` 후 서버 재시작.
+5. **꺼지지 않게**: 설정 → 애플리케이션 → Termux → 배터리 **제한 없음**, 디바이스 케어에서
    Termux 를 **절전 예외 앱** 에 추가, 충전기 연결.
-7. **재부팅 시 자동 시작** (Termux 쪽에서, 우분투 밖):
+6. **재부팅 시 자동 시작** — Termux:Boot 가 부팅 때 이 스크립트를 실행 (로그는 `~/news.log`)
    ```bash
    mkdir -p ~/.termux/boot
-   printf '%s\n' '#!/data/data/com.termux/files/usr/bin/sh' 'termux-wake-lock' "proot-distro login ubuntu -- bash -lc 'export PATH=\$HOME/.local/bin:\$PATH; cd ~/ai-news-hub && npm start >> ~/news.log 2>&1'" > ~/.termux/boot/start-news.sh
+   printf '%s\n' '#!/data/data/com.termux/files/usr/bin/sh' 'termux-wake-lock' 'export DISABLE_AUTOUPDATER=1 TMPDIR=$PREFIX/tmp' 'cd ~/ai-news-hub && npm start >> ~/news.log 2>&1' > ~/.termux/boot/start-news.sh
    chmod +x ~/.termux/boot/start-news.sh
    ```
-8. **밖에서 보기**: 탭과 휴대폰 모두 **Tailscale** 앱 설치·같은 계정 로그인(탭은 Always-on VPN 켜기)
-   → 휴대폰에서 `http://<탭의 100.x.x.x 주소 또는 탭 이름>:3000`
+7. **밖에서 보기**: 탭과 휴대폰 모두 **Tailscale** 앱에서 같은 계정 로그인(탭은 상시 VPN 켜기)
+   → 휴대폰에서 `http://<탭의 100.x.x.x 주소>:3000`
+
+**항상 켜 둘 것**: Termux(서버가 이 안에서 돔, 알림창에 Termux 알림이 있으면 동작 중)와 Tailscale 연결.
+Termux:Boot 는 부팅 순간에만 일하므로 열어 둘 필요 없음.
+
+### 탭에서 Claude 가 안 될 때: PC 가 대신 번역·요약 (`remote-ai`)
+
+옛 버전 우회가 막히는 등 탭에서 claude 가 실패하면, **PC 의 claude(같은 Pro 구독)** 로 탭 서버의 글을
+대신 처리할 수 있습니다. PC 와 탭이 Tailscale 로 연결돼 있어야 하고, PC 가 켜져 있는 동안만 동작합니다.
+
+```bash
+npm run remote-ai -- http://100.x.x.x:3000          # 30분마다 반복 (Ctrl+C 로 종료)
+npm run remote-ai -- http://100.x.x.x:3000 --once   # 1회만
+```
+
+탭의 claude 가 정상일 땐 켜지 마세요 — 같은 글을 양쪽에서 처리해 사용량이 낭비될 수 있습니다.
+탭 쪽 AI 를 끄려면 탭에서 `AI_SUMMARY=off AI_TRANSLATE=off npm start`.
 
 ## 구조
 
@@ -161,6 +179,7 @@ src/
   summarizer.js   유튜브 새 영상 AI 요약
   translator.js   제목·설명 한국어 번역 (묶음 호출)
   ai-jobs.js      수집 뒤 요약 → 번역 순서로 실행
+  remote-ai.js    다른 기기 서버의 글을 이 PC 의 claude 로 대신 요약·번역 (npm run remote-ai)
   scheduler.js    node-cron (기본 2시간마다)
   server.js       Express 서버 + API + 스케줄러 시작
   collect-once.js 수집 1회 후 종료 (npm run collect)
@@ -178,4 +197,5 @@ data/
 | GET | `/api/sources` | 소스 목록 + 소스별 수집 통계 |
 | GET | `/api/status` | 전체 개수, 수집 주기, AI 요약 현황, 마지막 수집 결과 |
 | POST | `/api/refresh` | 지금 즉시 수집 (이미 수집 중이면 409) |
+| POST | `/api/ai/:op` | `remote-ai` 전용: 요약·번역 대기 글 조회/결과 저장. 본문 `{ "args": [...] }` |
 | POST | `/api/save` | 보관함 넣기/빼기. 본문 `{ "id": "...", "saved": true }` |

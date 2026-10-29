@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { collectAll, CollectBusyError } from './collector.js';
 import { startScheduler } from './scheduler.js';
-import { summaryStatus } from './summarizer.js';
-import { translationStatus } from './translator.js';
+import { summaryStatus, localSummaryStore } from './summarizer.js';
+import { translationStatus, localTranslationStore } from './translator.js';
 import { runAiJobs } from './ai-jobs.js';
 import { getItems, sourceStats, countItems, lastRun, setSaved, countSaved, RETENTION_DAYS } from './storage.js';
 import { SOURCES, CATEGORIES } from './sources.js';
@@ -57,6 +57,42 @@ app.get('/api/sources', (req, res) => {
   res.json({ sources, categories: CATEGORIES });
 });
 
+// 원격 AI 처리: claude 가 안 도는 기기(32비트 탭 등)의 서버를 PC 가 대신 요약·번역할 때 쓰는 API (src/remote-ai.js)
+// 본문 { args: [...] } 로 아래 함수 중 하나를 호출하고 { result } 로 돌려줌
+const AI_STORE = { ...localSummaryStore, ...localTranslationStore };
+// 작업별 인자 검사. 형식이 틀린 값이 DB 까지 가면 예외가 나므로 여기서 걸러냄
+const isStr = (v) => typeof v === 'string';
+const isStatus = (v) => v === 'skip' || v === 'error';
+const AI_ARGS = {
+  pendingSummaries: [Number.isInteger],
+  pendingTranslations: [Number.isInteger],
+  saveSummary: [isStr, isStr],
+  markSummary: [isStr, isStatus],
+  saveTranslation: [isStr, isStr, (v) => v === null || isStr(v)],
+  markTranslation: [isStr, isStatus],
+};
+let remoteAiAt = 0; // 마지막 원격 처리 시각 — 이 기기에서 AI 가 꺼져 있어도 대시보드에 현황을 보여주려고
+app.post('/api/ai/:op', async (req, res) => {
+  const { op } = req.params;
+  const fn = Object.hasOwn(AI_STORE, op) ? AI_STORE[op] : null;
+  const args = req.body?.args;
+  if (!fn || !Array.isArray(args)) return res.status(400).json({ error: '알 수 없는 작업이거나 args 배열이 없습니다.' });
+  const checks = AI_ARGS[op];
+  if (args.length !== checks.length || !checks.every((ok, i) => ok(args[i]))) {
+    return res.status(400).json({ error: '잘못된 인자입니다.' });
+  }
+  // Express 4 는 async 핸들러의 예외를 잡지 못해 그대로 두면 서버 프로세스가 죽음 → 여기서 잡아 500 으로
+  try {
+    remoteAiAt = Date.now();
+    res.json({ result: (await fn(...args)) ?? null });
+  } catch (e) {
+    console.error(`[원격 AI] ${op} 실패 —`, e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+const withRemote = (status) =>
+  Date.now() - remoteAiAt < 24 * 60 * 60 * 1000 ? { ...status, enabled: true, remote: true } : status;
+
 // 상태 (총 개수, 마지막 수집 결과, 수집 주기)
 app.get('/api/status', (req, res) => {
   const run = lastRun();
@@ -67,8 +103,8 @@ app.get('/api/status', (req, res) => {
     saved: countSaved(),
     retentionDays: RETENTION_DAYS,
     cron: CRON,
-    summary: summaryStatus(),
-    translation: translationStatus(),
+    summary: withRemote(summaryStatus()),
+    translation: withRemote(translationStatus()),
     lastRun: run ? { ...run, detail } : null,
   });
 });

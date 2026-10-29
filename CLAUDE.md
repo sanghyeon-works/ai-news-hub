@@ -78,11 +78,21 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
   실패 시 즉시 중단, 최대 3회 재시도. 이 보수적 기본값을 함부로 늘리지 말 것.
 - Claude Code 는 Termux 에서 직접 안 돌 가능성이 높음(glibc 없음) → **proot-distro 우분투 안에서**
   서버와 claude 를 함께 실행하는 구조. 공식 지원 환경은 아님.
+- **사용자의 실제 탭은 SM-P585(갤럭시 탭 A 10.1, 2016) — 안드로이드가 32비트 전용**(abilist `armeabi-v7a`).
+  nodesource Node·최신 Claude Code(2.1.113~ 네이티브 바이너리)는 arm64/x64 만 지원 → proot 우분투 방식 불가.
+  해결: proot 없이 **Termux 기본 `nodejs-lts`(v24.22.1)** + **순수 JS 마지막 버전 Claude Code 2.1.112**
+  (`npm install -g --omit=optional @anthropic-ai/claude-code@2.1.112`). Pro 구독 로그인·`claude -p --model haiku` 탭에서 확인(2026-10-30).
+  **`DISABLE_AUTOUPDATER=1` 필수** (자동 업데이트되면 네이티브 버전이라 실행 불가) — `src/claude.js` 가 claude 를 부를 때 항상 env 로 넣음. 비공식 우회라 옛 버전이 막히면 번역이 멈출 수 있음
+  → 대비책으로 `npm run remote-ai -- http://100.80.1.30:3000` (PC 의 claude 로 탭 서버 글을 대신 처리, `POST /api/ai/:op`) 구현.
+  설치 시 주의: `pkg update` 만 하면 libc++ 가 낡아 node 가 `CANNOT LINK` → `pkg upgrade` 필요.
+  저장소가 비공개라 탭은 읽기 전용 fine-grained PAT 로 clone. 부팅 스크립트: `~/.termux/boot/start-news.sh`(`DISABLE_AUTOUPDATER=1 TMPDIR=$PREFIX/tmp` export 후 `npm start`), 로그 `~/news.log`.
+  탭 Tailscale 주소 `100.80.1.30`, 휴대폰 접속 확인됨.
 
 ## 남은 일 / 다음 후보
 
-- [ ] **갤럭시 탭 실제 설치 검증** (README "갤럭시 탭에서 상시 운영" 순서). 특히 proot 안 Claude Code 설치·로그인,
-      Termux:Boot 스크립트의 PATH(`~/.local/bin`), 안드로이드 백그라운드 종료 여부.
+- [ ] 탭: 재부팅 후 자동 시작, 탭에서 번역·요약이 실제로 끝까지 도는지 확인.
+- [x] README 탭 설치 안내를 Termux 기본 Node + Claude Code 2.1.112 방식으로 교체, `remote-ai` 사용법 추가.
+- 메모: `/api/ai/:op` 는 작업별 인자 검사 + try/catch 필수 (Express 4 는 async 예외를 못 잡아 잘못된 요청 하나로 서버가 죽던 버그 수정, 10-30).
 - [ ] 커밋/푸시는 사용자 요청 시에만 (origin: `shju0924-ai/ai-news-hub`, 첫 커밋 `4e9608f` 있음).
 - [ ] 선택: GeekNews(news.hada.io RSS) 소스 추가, 범용 소스용 AI 키워드 필터 — 사용자에게 제안만 해 둔 상태.
 

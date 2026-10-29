@@ -27,6 +27,9 @@ export function translationStatus() {
   return { enabled: ENABLED, model: MODEL, ...translationStats() };
 }
 
+// 번역 대기 글을 읽고 결과를 쓰는 곳. 기본은 이 기기의 DB (summarizer.js 의 localSummaryStore 와 같은 방식)
+export const localTranslationStore = { pendingTranslations, saveTranslation, markTranslation };
+
 function needsSummary(item) {
   if (!item.summary) return false;
   const noAiSummary = item.ai_status === 'skip' || (item.ai_status === 'error' && item.ai_tries >= 3);
@@ -59,17 +62,17 @@ function parseResult(text) {
 }
 
 // 번역 대기 글을 최신순으로 (MAX_PER_RUN 이 있으면 그 개수까지) BATCH 개씩 묶어 처리
-export async function translatePending({ quiet = false } = {}) {
+export async function translatePending({ quiet = false, store = localTranslationStore } = {}) {
   const result = { done: 0, skipped: 0, failed: 0 };
   if (!ENABLED) return result;
   const log = (...a) => { if (!quiet) console.log(...a); };
 
-  const items = pendingTranslations(MAX_PER_RUN > 0 ? MAX_PER_RUN : -1); // SQLite LIMIT -1 = 제한 없음
+  const items = await store.pendingTranslations(MAX_PER_RUN > 0 ? MAX_PER_RUN : -1); // SQLite LIMIT -1 = 제한 없음
   // 제목이 이미 한국어면 번역할 필요 없음
   const todo = [];
   for (const it of items) {
     if (HANGUL.test(it.title)) {
-      markTranslation(it.id, 'skip');
+      await store.markTranslation(it.id, 'skip');
       result.skipped += 1;
     } else todo.push(it);
   }
@@ -84,17 +87,17 @@ export async function translatePending({ quiet = false } = {}) {
         const r = map.get(i);
         const title = typeof r?.title === 'string' ? r.title.trim() : '';
         if (!title) {
-          markTranslation(it.id, 'error');
+          await store.markTranslation(it.id, 'error');
           result.failed += 1;
           continue;
         }
         const summary = needsSummary(it) && typeof r.summary === 'string' ? r.summary.trim() || null : null;
-        saveTranslation(it.id, title, summary);
+        await store.saveTranslation(it.id, title, summary);
         result.done += 1;
       }
       log(`  ✓ ${batch.length}건 번역`);
     } catch (e) {
-      for (const it of batch) markTranslation(it.id, 'error');
+      for (const it of batch) await store.markTranslation(it.id, 'error');
       result.failed += batch.length;
       // 한도 초과·로그인 만료 등은 남은 묶음도 똑같이 실패하므로 이번 회차는 중단
       log(`  ✗ ${batch.length}건 번역 실패 — ${e.message}`);
