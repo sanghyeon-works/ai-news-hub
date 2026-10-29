@@ -122,7 +122,7 @@ Claude Code 는 Termux 에서 바로 돌지 않으므로, Termux 안에 **우분
    ```
 3. (우분투 안) Node 24 + 도구 설치
    ```bash
-   apt update && apt install -y curl unzip ca-certificates
+   apt update && apt install -y curl git ca-certificates
    curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && apt install -y nodejs
    ```
 4. (우분투 안) Claude Code 설치 후 **Pro 계정으로 로그인** — 표시되는 주소를 탭 브라우저에서 열어 승인
@@ -131,11 +131,14 @@ Claude Code 는 Termux 에서 바로 돌지 않으므로, Termux 안에 **우분
    claude                                            # 로그인 후 /exit
    echo "안녕" | claude -p --model haiku             # 답이 나오면 성공
    ```
-5. (우분투 안) 프로젝트 풀고 실행 — PC 에서 만든 `ai-news-hub.zip` 을 탭 Download 폴더에 넣어 둔 상태
+5. (우분투 안) 프로젝트 받고 실행 — PC 에서 최신 코드를 GitHub 에 push 해 둔 상태여야 함
    ```bash
-   unzip /sdcard/Download/ai-news-hub.zip -d ~ && cd ~/ai-news-hub && npm install
+   git clone https://github.com/shju0924-ai/ai-news-hub.git ~/ai-news-hub
+   cd ~/ai-news-hub && npm install
    npm start
    ```
+   나중에 PC 에서 고친 코드를 반영할 땐 `cd ~/ai-news-hub && git pull && npm install` 후 서버 재시작.
+   (저장소가 비공개면 clone 할 때 GitHub 아이디와 **Personal Access Token**(비밀번호 대신)을 입력)
 6. **꺼지지 않게**: 설정 → 애플리케이션 → Termux → 배터리 **제한 없음**, 삼성 디바이스 케어에서
    Termux 를 **절전 예외 앱** 에 추가, 충전기 연결.
 7. **재부팅 시 자동 시작** (Termux 쪽에서, 우분투 밖):
@@ -171,7 +174,8 @@ data/
 
 | 메서드 | 경로 | 설명 |
 |--------|------|------|
-| GET | `/api/items?category=&source=&q=&limit=&offset=` | 뉴스 목록 |
+| GET | `/api/items?category=&source=&q=&saved=1&limit=&offset=` | 뉴스 목록 (`saved=1` 이면 보관함만, 응답의 `matched` 는 필터에 맞는 전체 개수) |
 | GET | `/api/sources` | 소스 목록 + 소스별 수집 통계 |
 | GET | `/api/status` | 전체 개수, 수집 주기, AI 요약 현황, 마지막 수집 결과 |
-| POST | `/api/refresh` | 지금 즉시 수집 |
+| POST | `/api/refresh` | 지금 즉시 수집 (이미 수집 중이면 409) |
+| POST | `/api/save` | 보관함 넣기/빼기. 본문 `{ "id": "...", "saved": true }` |
