@@ -2,15 +2,13 @@
 import Parser from 'rss-parser';
 import * as cheerio from 'cheerio';
 import { enabledSources } from './sources.js';
-import { saveItems, startRun, finishRun, prune } from './storage.js';
+import { saveItems, startRun, finishRun, prune, RETENTION_DAYS } from './storage.js';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/124.0 Safari/537.36 AI-News-Hub/1.0';
 
 const rss = new Parser({
-  timeout: 15000,
-  headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*' },
   customFields: {
     item: [
       ['media:group', 'mediaGroup'],
@@ -55,9 +53,25 @@ function mediaDescriptionOf(it) {
   return typeof d === 'string' ? d : (d?._ || null);
 }
 
+// 타임아웃 있는 GET. fetch 는 gzip 응답을 자동으로 풀어줌
+async function fetchText(url, accept) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: accept }, signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ── RSS/Atom ───────────────────────────────────────────────
+// rss.parseURL 은 압축 해제를 안 해서, 요청하지 않아도 gzip 으로 주는 서버(DeepMind)에서 깨짐
+// → fetch 로 받은 뒤 parseString
 async function collectRss(source) {
-  const feed = await rss.parseURL(source.url);
+  const xml = await fetchText(source.url, 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*');
+  const feed = await rss.parseString(xml);
   return (feed.items || []).map((it) => {
     const guid = it.guid || it.id || it.link;
     const mediaDesc = mediaDescriptionOf(it);
@@ -91,19 +105,7 @@ async function collectRss(source) {
 //      (Anthropic 처럼 제목에 data-component 같은 안정적 표식이 있을 때 깔끔함)
 //   2) 링크패턴 방식(fallback): linkPattern 에 맞는 href 링크를 글로 추출.
 async function collectScrape(source) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  let html;
-  try {
-    const res = await fetch(source.url, {
-      headers: { 'User-Agent': UA, Accept: 'text/html' },
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    html = await res.text();
-  } finally {
-    clearTimeout(timer);
-  }
+  const html = await fetchText(source.url, 'text/html');
 
   const $ = cheerio.load(html);
   const base = source.base || source.url;
@@ -184,10 +186,13 @@ export async function collectAll({ quiet = false } = {}) {
   const log = (...a) => { if (!quiet) console.log(...a); };
   log(`\n[${new Date().toLocaleString('ko-KR')}] 수집 시작 — 소스 ${sources.length}개`);
 
+  // 보관 기간보다 오래된 글은 처음부터 저장하지 않음 (OpenAI·HF 피드가 과거 글 천여 건을 통째로 내려줌)
+  const cutoff = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
   const results = await Promise.allSettled(
     sources.map(async (s) => {
       const items = await collectSource(s);
-      const inserted = saveItems(items);
+      const inserted = saveItems(items.filter((it) => !it.published_at || it.published_at >= cutoff));
       return { source: s, fetched: items.length, inserted };
     })
   );
@@ -208,7 +213,7 @@ export async function collectAll({ quiet = false } = {}) {
     }
   }
 
-  const pruned = prune(90);
+  const pruned = prune();
   finishRun(runId, { newCount, okSources: ok, errSources: err, detail });
   log(`수집 완료 — 신규 ${newCount}건 · 성공 ${ok} · 실패 ${err}${pruned ? ` · 정리 ${pruned}건` : ''}`);
 

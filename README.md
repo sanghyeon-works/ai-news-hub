@@ -7,8 +7,11 @@ OpenAI · Anthropic · Google · GitHub · Hugging Face · YouTube 등 여러 �
 - 서버가 떠 있는 동안 **node-cron 으로 2시간마다 자동 수집**
 - RSS/Atom 은 물론, RSS 가 없는 사이트(Anthropic 등)는 **링크 패턴 스크래핑**으로 수집
 - **중복 제거**: 같은 글은 한 번만 저장
+- **2주 보관**: 발행일 기준 14일이 지난 글은 자동 삭제 (`RETENTION_DAYS` 로 변경)
+- **보관함**: 카드의 “보관” 체크박스로 담아 두면 "★ 보관함" 탭에서 모아 보고, 기간이 지나도 삭제되지 않음
 - 카테고리/소스 필터, 제목·내용 검색, "지금 수집" 버튼
 - **유튜브 새 영상 AI 요약**: Claude Pro 구독으로 로그인한 Claude Code(`claude -p`)로 한국어 요약 (API 키 불필요)
+- **제목·설명 한국어 번역**: 같은 방식으로 모든 글의 제목·설명을 번역(10건씩 묶어 1회 호출). 대시보드 "원문 보기" 버튼으로 전환
 
 ## 요구 사항
 
@@ -38,10 +41,15 @@ npm run collect
 |------|--------|------|
 | `PORT` | `3000` | 웹 서버 포트 |
 | `CRON` | `0 */2 * * *` | 자동 수집 주기(cron 5필드). 예: 매시간 `0 * * * *`, 30분마다 `*/30 * * * *` |
+| `RETENTION_DAYS` | `14` | 보관 기간(일). 지난 글은 저장하지 않고 정리함 (보관함에 넣은 글은 제외) |
 | `AI_SUMMARY` | `on` | `off` 면 AI 요약 끔 |
 | `CLAUDE_BIN` | `claude` | claude 실행 파일 경로 (PATH 에 없을 때) |
 | `SUMMARY_MODEL` | `haiku` | 요약 모델. 구독 사용량 절약용으로 haiku 기본 |
 | `SUMMARY_MAX_PER_RUN` | `5` | 수집 1회당 요약할 최대 영상 수 |
+| `AI_TRANSLATE` | `on` | `off` 면 제목·설명 번역 끔 |
+| `TRANSLATE_MODEL` | `haiku` | 번역 모델 |
+| `TRANSLATE_BATCH` | `10` | claude 1회 호출에 묶어 번역할 글 수 |
+| `TRANSLATE_MAX_PER_RUN` | `30` | 수집 1회당 번역할 최대 글 수 (= 호출 3회) |
 
 예) 포트 8080 + 1시간마다:
 
@@ -144,9 +152,12 @@ Claude Code 는 Termux 에서 바로 돌지 않으므로, Termux 안에 **우분
 ```
 src/
   sources.js      수집 대상 소스 정의 (여기만 고치면 됨)
-  storage.js      node:sqlite 저장소 + 중복제거/조회/정리(90일)
+  storage.js      node:sqlite 저장소 + 중복제거/조회/정리(14일)/보관함
   collector.js    RSS 파싱 + 스크래핑, 전체 수집 1회
-  summarizer.js   유튜브 새 영상 AI 요약 (claude -p 호출)
+  claude.js       claude -p 호출 공통 모듈
+  summarizer.js   유튜브 새 영상 AI 요약
+  translator.js   제목·설명 한국어 번역 (묶음 호출)
+  ai-jobs.js      수집 뒤 요약 → 번역 순서로 실행
   scheduler.js    node-cron (기본 2시간마다)
   server.js       Express 서버 + API + 스케줄러 시작
   collect-once.js 수집 1회 후 종료 (npm run collect)

@@ -47,13 +47,24 @@ ensureColumn('items', 'content', 'TEXT');      // 요약용 원문(영상 설명
 ensureColumn('items', 'ai_summary', 'TEXT');   // claude 가 만든 한국어 요약
 ensureColumn('items', 'ai_status', 'TEXT');    // null(대기) | done | skip(원문 부족) | error
 ensureColumn('items', 'ai_tries', 'INTEGER');  // 요약 시도 횟수 (3회 실패하면 포기)
+ensureColumn('items', 'saved_at', 'INTEGER');  // 보관함에 넣은 시각 (null 이면 보관 안 함, 보관된 글은 정리 대상 제외)
+ensureColumn('items', 'seen_at', 'INTEGER');   // 마지막으로 소스에서 보인 시각 (날짜 없는 스크래핑 글 정리용)
+ensureColumn('items', 'title_ko', 'TEXT');     // claude 가 번역한 한국어 제목
+ensureColumn('items', 'summary_ko', 'TEXT');   // claude 가 번역한 한국어 설명 (summary 번역)
+ensureColumn('items', 'tr_status', 'TEXT');    // null(대기) | done | skip(이미 한국어) | error
+ensureColumn('items', 'tr_tries', 'INTEGER');  // 번역 시도 횟수 (3회 실패하면 포기)
+
+// 보관 기간 (일). 발행일 기준으로 이보다 오래된 글은 저장하지 않고, 저장된 글도 정리함
+export const RETENTION_DAYS = parseInt(process.env.RETENTION_DAYS) || 14;
 
 const insertStmt = db.prepare(`
   INSERT OR IGNORE INTO items
-    (id, source_id, source_name, category, title, link, author, summary, content, published_at, fetched_at)
+    (id, source_id, source_name, category, title, link, author, summary, content, published_at, fetched_at, seen_at)
   VALUES
-    (?,  ?,         ?,           ?,        ?,     ?,    ?,      ?,       ?,       ?,            ?)
+    (?,  ?,         ?,           ?,        ?,     ?,    ?,      ?,       ?,       ?,            ?,          ?)
 `);
+
+const seenStmt = db.prepare('UPDATE items SET seen_at = ? WHERE id = ?');
 
 // 이미 있는 글인데 summary/content 가 비어 있으면 채움 (수집 로직이 나중에 보강된 경우 대비)
 const backfillStmt = db.prepare(`
@@ -84,10 +95,14 @@ export function saveItems(items) {
         summary,
         content,
         it.published_at ?? null,
+        now,
         now
       );
       if (res.changes > 0) inserted += 1;
-      else if (summary || content) backfillStmt.run(summary, content, it.id);
+      else {
+        if (summary || content) backfillStmt.run(summary, content, it.id);
+        seenStmt.run(now, it.id);
+      }
     }
     db.exec('COMMIT');
   } catch (e) {
@@ -97,24 +112,25 @@ export function saveItems(items) {
   return inserted;
 }
 
-// 필터: { category, source_id, q(검색어), limit, offset }
-export function getItems({ category, source_id, q, limit = 100, offset = 0 } = {}) {
+// 필터: { category, source_id, q(검색어), saved(보관함만), limit, offset }
+export function getItems({ category, source_id, q, saved = false, limit = 100, offset = 0 } = {}) {
   const where = [];
   const params = [];
+  if (saved) where.push('saved_at IS NOT NULL');
   if (category && category !== 'all') { where.push('category = ?'); params.push(category); }
   if (source_id && source_id !== 'all') { where.push('source_id = ?'); params.push(source_id); }
   if (q) {
-    where.push('(title LIKE ? OR summary LIKE ? OR ai_summary LIKE ?)');
-    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+    where.push('(title LIKE ? OR summary LIKE ? OR ai_summary LIKE ? OR title_ko LIKE ? OR summary_ko LIKE ?)');
+    params.push(...Array(5).fill(`%${q}%`));
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   // content(원문)는 화면에 안 쓰므로 응답에서 제외
   const sql = `
     SELECT id, source_id, source_name, category, title, link, author, summary,
-           ai_summary, published_at, fetched_at
+           ai_summary, title_ko, summary_ko, published_at, fetched_at, saved_at
     FROM items
     ${clause}
-    ORDER BY COALESCE(published_at, fetched_at) DESC
+    ORDER BY ${saved ? 'saved_at DESC' : 'COALESCE(published_at, fetched_at) DESC'}
     LIMIT ? OFFSET ?
   `;
   return db.prepare(sql).all(...params, limit, offset);
@@ -122,6 +138,17 @@ export function getItems({ category, source_id, q, limit = 100, offset = 0 } = {
 
 export function countItems() {
   return db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
+}
+
+// ── 보관함 ──
+// 보관(saved=true) / 해제. 해당 글이 없으면 false
+export function setSaved(id, saved) {
+  const res = db.prepare('UPDATE items SET saved_at = ? WHERE id = ?').run(saved ? Date.now() : null, id);
+  return res.changes > 0;
+}
+
+export function countSaved() {
+  return db.prepare('SELECT COUNT(*) AS n FROM items WHERE saved_at IS NOT NULL').get().n;
 }
 
 // 소스별 아이템 수 + 최근 글 시각
@@ -197,12 +224,56 @@ export function summaryStats(sourceIds) {
   `).get(...sourceIds);
 }
 
-// 오래된 글 정리 (기본 90일보다 오래된 것 삭제)
-export function prune(days = 90) {
+// ── 번역 ──
+// 번역 대기 글 (최신순, 보관함 글 우선). 실패는 3회까지 재시도.
+const TR_PENDING = `tr_status IS NULL OR (tr_status = 'error' AND COALESCE(tr_tries, 0) < 3)`;
+
+export function pendingTranslations(limit) {
+  return db.prepare(`
+    SELECT id, source_id, title, summary, ai_status
+    FROM items
+    WHERE ${TR_PENDING}
+    ORDER BY saved_at IS NULL, COALESCE(published_at, fetched_at) DESC
+    LIMIT ?
+  `).all(limit);
+}
+
+export function saveTranslation(id, titleKo, summaryKo) {
+  db.prepare(`
+    UPDATE items SET title_ko = ?, summary_ko = ?, tr_status = 'done', tr_tries = COALESCE(tr_tries, 0) + 1
+    WHERE id = ?
+  `).run(titleKo, summaryKo, id);
+}
+
+// status: 'skip'(이미 한국어 등, 다시 시도 안 함) | 'error'(재시도 대상)
+export function markTranslation(id, status) {
+  db.prepare(`
+    UPDATE items SET tr_status = ?, tr_tries = COALESCE(tr_tries, 0) + 1
+    WHERE id = ?
+  `).run(status, id);
+}
+
+export function translationStats() {
+  return db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN tr_status = 'done' THEN 1 ELSE 0 END), 0) AS done,
+      COALESCE(SUM(CASE WHEN ${TR_PENDING} THEN 1 ELSE 0 END), 0) AS pending
+    FROM items
+  `).get();
+}
+
+// 오래된 글 정리 (보관함에 넣은 글은 제외)
+//   - 발행일 있는 글: 발행일이 보관 기간보다 오래되면 삭제
+//   - 날짜 없는 스크래핑 글: 소스 목록에서 사라진 지(seen_at) 보관 기간이 지나면 삭제.
+//     수집 시각 기준으로 지우면 목록에 아직 남은 글이 다음 수집 때 '신규'로 다시 들어오기 때문
+export function prune(days = RETENTION_DAYS) {
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-  const res = db.prepare(
-    'DELETE FROM items WHERE COALESCE(published_at, fetched_at) < ?'
-  ).run(cutoff);
+  const res = db.prepare(`
+    DELETE FROM items
+    WHERE saved_at IS NULL
+      AND CASE WHEN published_at IS NOT NULL THEN published_at
+               ELSE COALESCE(seen_at, fetched_at) END < ?
+  `).run(cutoff);
   return res.changes;
 }
 

@@ -2,7 +2,7 @@
 
 다른 PC/노트북의 Claude 세션이 이어서 작업할 수 있도록 지금까지의 변경 내용과 방향성을 정리한 문서.
 사용법·설치법 자체는 [README.md](README.md) 에 있으니 여기서는 **맥락·결정·남은 일**만 다룬다.
-(최종 갱신: 2026-10-28)
+(최종 갱신: 2026-10-30)
 
 ## 프로젝트 한 줄 요약
 
@@ -11,7 +11,7 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 
 - 실행: `npm install` → `npm start` → http://localhost:3000
 - 수집만 1회: `npm run collect`
-- 요구: **Node 22.5 이상** (개발은 Node 24.19)
+- 요구: **Node 22.5 이상** (개발은 Node 24.17~24.19)
 
 ## 최종 목표 (사용자 방향성)
 
@@ -28,7 +28,11 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
   제목에 "AI" 가 있는지 여부는 무관. 그래서 GitHub Blog 처럼 범용 소스는 AI 무관 글도 섞임.
 - 형식 조건만 있음: RSS 는 링크 있는 글만, 스크래핑(Anthropic)은 제목 3자 이상·최대 40개.
 - 중복 제거: `소스ID::guid(또는 링크)` 를 PK 로 `INSERT OR IGNORE`.
-- 보관: 발행일(없으면 수집시각) 기준 90일 지나면 삭제(`prune`).
+- 보관: **14일**(`RETENTION_DAYS`). 발행일이 14일 지난 글은 수집 단계에서 아예 저장 안 하고, 저장된 글도 `prune` 으로 삭제.
+  날짜 없는 스크래핑 글(Anthropic)은 `seen_at`(마지막으로 목록에 보인 시각) 기준 — 목록에 남아 있는 동안은 유지
+  (수집시각 기준으로 지우면 다음 수집 때 '신규'로 다시 들어오기 때문).
+- **보관함**: `saved_at` 이 있는 글은 정리 대상에서 제외. 카드의 "보관" 체크박스 → `POST /api/save {id, saved}`,
+  "★ 보관함" 탭 → `GET /api/items?saved=1` (보관한 순 정렬).
 - 비활성 소스: xAI(403 봇차단), Meta AI(RSS 400), Threads(공개 RSS/무료 API 없음).
 
 ## 2026-10-28 작업 내역 (유튜브 AI 요약 기능)
@@ -44,8 +48,24 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 | `README.md`, `.env.example` | AI 요약 설명, 환경변수, **갤럭시 탭 설치 가이드**(proot 우분투·Claude Code 로그인·Termux:Boot 자동시작·Tailscale) 추가. |
 
 환경변수: `AI_SUMMARY`(on/off), `CLAUDE_BIN`, `SUMMARY_MODEL`(기본 haiku), `SUMMARY_MAX_PER_RUN`(기본 5).
+번역(10-30 추가): `AI_TRANSLATE`, `TRANSLATE_MODEL`, `TRANSLATE_BATCH`(10), `TRANSLATE_MAX_PER_RUN`(30).
 
 검증: PC(Windows, Claude Code 2.1.x Pro 로그인)에서 `npm run collect` → 9건 요약 성공, 대시보드 표시 확인.
+
+## 2026-10-30 작업 내역
+
+- **DeepMind 피드 수집 실패 수정**: 서버가 요청 안 해도 gzip 으로 응답 → `rss.parseURL` 이 압축을 못 풀어 깨짐.
+  `collector.js` 에서 `fetch`(자동 압축 해제)로 받은 뒤 `rss.parseString`. 스크래핑도 같은 `fetchText()` 사용.
+- 보관 기간 90일 → 14일 + 수집 단계 사전 필터 (OpenAI·HF 대량 insert/삭제 반복 문제 해소).
+- 보관함 기능 (`saved_at` 컬럼, `/api/save`, 보관함 탭, 카드 체크박스).
+- Windows 요약 시간 초과 시 `taskkill /T` 로 claude 프로세스까지 종료.
+- `ai-news-hub.zip` git 추적 해제 + `.gitignore` 에 `*.zip`.
+- **제목·설명 한국어 번역** (`src/translator.js`): 모든 소스의 title/summary 를 `claude -p` 로 번역해 `title_ko`/`summary_ko`
+  저장. 구독 사용량 절약을 위해 **10건을 JSON 배열로 묶어 1회 호출**, 회차당 최대 30건(호출 3회), 실패 시 회차 중단·3회 재시도.
+  제목에 한글이 있으면 skip. 유튜브 요약 소스는 설명 대신 AI 요약이 보이므로 설명은 번역 안 함.
+  claude 호출은 `src/claude.js` 로 분리, 수집 후 `src/ai-jobs.js` 의 `runAiJobs()` 가 요약 → 번역 순서로 한 번에 하나씩 실행.
+- 대시보드 디자인 개편: Pretendard 폰트(CDN), 카테고리별 색, 소스 이니셜 아바타, 수집 현황 통계 타일, "원문 보기" 토글
+  (브라우저 localStorage 에 기억), 다크/라이트·모바일 대응.
 
 ## 중요한 결정 / 제약 — 이어서 작업할 때 지킬 것
 
@@ -62,11 +82,8 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 
 - [ ] **갤럭시 탭 실제 설치 검증** (README "갤럭시 탭에서 상시 운영" 순서). 특히 proot 안 Claude Code 설치·로그인,
       Termux:Boot 스크립트의 PATH(`~/.local/bin`), 안드로이드 백그라운드 종료 여부.
-- [ ] `ai-news-hub.zip` 이 git 추적 대상에 들어갈 수 있음 → `.gitignore` 에 `*.zip` 추가 검토.
-- [ ] 아직 커밋 없음 (origin: `shju0924-ai/ai-news-hub`). 커밋/푸시는 사용자 요청 시에만.
+- [ ] 커밋/푸시는 사용자 요청 시에만 (origin: `shju0924-ai/ai-news-hub`, 첫 커밋 `4e9608f` 있음).
 - [ ] 선택: GeekNews(news.hada.io RSS) 소스 추가, 범용 소스용 AI 키워드 필터 — 사용자에게 제안만 해 둔 상태.
-- [ ] 기존 동작 메모: OpenAI·HF 피드가 수백~천여 건을 내려줘서 매 수집마다 대량 insert 후 90일 prune 으로
-      대량 삭제가 반복됨(신규 건수 숫자가 부풀려 보임). 필요하면 수집 단계에서 90일 이전 글을 미리 거르기.
 
 ## 다른 노트북에서 이어서 할 때
 

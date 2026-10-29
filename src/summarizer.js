@@ -5,22 +5,18 @@
 //
 // 환경변수:
 //   AI_SUMMARY          - off 면 요약 기능 끔 (기본 on)
-//   CLAUDE_BIN          - claude 실행 파일 경로 (기본 'claude')
+//   CLAUDE_BIN          - claude 실행 파일 경로 (기본 'claude', src/claude.js)
 //   SUMMARY_MODEL       - 요약 모델 (기본 'haiku', 구독 사용량 절약)
 //   SUMMARY_MAX_PER_RUN - 한 번에 요약할 최대 개수 (기본 5)
-import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { runClaude } from './claude.js';
 import { SOURCES } from './sources.js';
 import { pendingSummaries, saveSummary, markSummary, summaryStats } from './storage.js';
 
 const ENABLED = (process.env.AI_SUMMARY || 'on').toLowerCase() !== 'off';
-const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
 const MODEL = process.env.SUMMARY_MODEL || 'haiku';
 const MAX_PER_RUN = Number.isNaN(parseInt(process.env.SUMMARY_MAX_PER_RUN)) ? 5 : parseInt(process.env.SUMMARY_MAX_PER_RUN);
 const TIMEOUT_MS = 120000;
 const MIN_CONTENT = 40; // 링크 등을 뺀 설명이 이보다 짧으면 요약하지 않음
-
-const IS_WIN = process.platform === 'win32';
 
 export function summarizeSourceIds() {
   return SOURCES.filter((s) => s.enabled && s.summarize).map((s) => s.id);
@@ -55,38 +51,6 @@ function buildPrompt(item, text) {
   ].join('\n');
 }
 
-// claude -p 실행. 프롬프트는 stdin 으로 넘김 (명령줄 길이 제한 회피)
-function runClaude(prompt) {
-  // --tools "" : 도구 없이 답만 받음. Windows 는 shell 경유라 빈 인자를 따옴표로 감싸야 함
-  const args = ['-p', '--model', MODEL, '--tools', IS_WIN ? '""' : '', '--no-session-persistence', '--output-format', 'text'];
-  return new Promise((resolve, reject) => {
-    const opts = { cwd: tmpdir(), windowsHide: true }; // 프로젝트 CLAUDE.md 등을 읽지 않도록 빈 위치에서 실행
-    // Windows 의 claude 는 .cmd 래퍼라 shell 경유. 인자는 고정값이라 한 줄로 합쳐 넘김
-    const child = IS_WIN
-      ? spawn(`"${CLAUDE_BIN}" ${args.join(' ')}`, { ...opts, shell: true })
-      : spawn(CLAUDE_BIN, args, opts);
-    let out = '';
-    let err = '';
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new Error(`시간 초과(${TIMEOUT_MS / 1000}초)`));
-    }, TIMEOUT_MS);
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (err += d));
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      reject(e.code === 'ENOENT' ? new Error(`'${CLAUDE_BIN}' 명령을 찾을 수 없음 (Claude Code 설치/PATH 확인)`) : e);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      const text = out.trim();
-      if (code === 0 && text) resolve(text);
-      else reject(new Error((err || out).trim().slice(0, 300) || `종료 코드 ${code}`));
-    });
-    child.stdin.end(prompt);
-  });
-}
-
 // 요약 대기 글을 최신순으로 MAX_PER_RUN 개까지 처리. 동시에 두 번 돌지 않음.
 let running = false;
 export async function summarizePending({ quiet = false } = {}) {
@@ -107,7 +71,7 @@ export async function summarizePending({ quiet = false } = {}) {
         continue;
       }
       try {
-        const summary = await runClaude(buildPrompt(item, text));
+        const summary = await runClaude(buildPrompt(item, text), { model: MODEL, timeoutMs: TIMEOUT_MS });
         saveSummary(item.id, summary);
         result.done += 1;
         log(`  ✓ ${item.title.slice(0, 50)}`);
