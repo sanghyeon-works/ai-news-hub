@@ -2,7 +2,7 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { collectAll } from './collector.js';
+import { collectAll, CollectBusyError } from './collector.js';
 import { startScheduler } from './scheduler.js';
 import { summaryStatus } from './summarizer.js';
 import { translationStatus } from './translator.js';
@@ -24,8 +24,10 @@ app.get('/api/items', (req, res) => {
   const saved = req.query.saved === '1';
   const limit = Math.min(parseInt(req.query.limit) || 100, 300);
   const offset = parseInt(req.query.offset) || 0;
-  const items = getItems({ category, source_id: source, q, saved, limit, offset });
-  res.json({ items, total: countItems(), saved: countSaved() });
+  const filter = { category, source_id: source, q, saved };
+  const items = getItems({ ...filter, limit, offset });
+  // matched: 이 필터에 맞는 전체 개수 ('더 보기' 판단용)
+  res.json({ items, total: countItems(), matched: countItems(filter), saved: countSaved() });
 });
 
 // 보관함 넣기/빼기. id 에 '/' 가 들어 있어(링크 기반) 경로 대신 본문으로 받음: { id, saved }
@@ -71,19 +73,14 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-// 수동 '지금 수집'
-let refreshing = false;
+// 수동 '지금 수집' (자동 수집이 돌고 있으면 409)
 app.post('/api/refresh', async (req, res) => {
-  if (refreshing) return res.status(409).json({ error: '이미 수집이 진행 중입니다.' });
-  refreshing = true;
   try {
     const r = await collectAll({ quiet: true });
     res.json({ ok: true, ...r });
     runAiJobs(); // 응답은 먼저 보내고 요약·번역은 뒤에서
   } catch (e) {
-    res.status(500).json({ error: e.message });
-  } finally {
-    refreshing = false;
+    res.status(e instanceof CollectBusyError ? 409 : 500).json({ error: e.message });
   }
 });
 

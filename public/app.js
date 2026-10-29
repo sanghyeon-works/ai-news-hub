@@ -1,4 +1,4 @@
-const state = { category: 'all', source: 'all', q: '', saved: false, original: false };
+const state = { category: 'all', source: 'all', q: '', saved: false, original: false, matched: 0 };
 let categories = [];
 let sources = [];
 let savedCount = 0;
@@ -22,6 +22,11 @@ function timeAgo(epoch) {
   const d = Math.floor(h / 24);
   if (d < 30) return `${d}일 전`;
   return new Date(epoch).toLocaleDateString('ko-KR');
+}
+
+// http(s) 링크만 그대로 쓰고, 그 외(javascript: 등)는 막음 — 수집 단계에서도 거르지만 이중 안전장치
+function safeUrl(u) {
+  return /^https?:///i.test(u || '') ? u : '#';
 }
 
 // 카테고리별 색 클래스 (styles.css 의 .cat-0 ~ .cat-5)
@@ -144,54 +149,79 @@ function renderSourceList() {
 }
 
 // ── 피드 ──
-async function loadItems() {
+const PAGE = 50;
+let reqSeq = 0; // 마지막 요청 번호. 늦게 도착한 이전 요청의 응답은 버림 (탭·검색을 빠르게 바꿀 때 목록 꼬임 방지)
+
+// append=false: 처음부터 다시 그림 / true: '더 보기'로 이어 붙임
+async function loadItems({ append = false } = {}) {
+  const feed = $('#feed');
+  const shown = append ? feed.querySelectorAll('.card').length : 0;
   const p = new URLSearchParams();
   if (state.category !== 'all') p.set('category', state.category);
   if (state.source !== 'all') p.set('source', state.source);
   if (state.q) p.set('q', state.q);
   if (state.saved) p.set('saved', '1');
-  p.set('limit', '150');
+  p.set('limit', String(PAGE));
+  p.set('offset', String(shown));
 
-  const feed = $('#feed');
+  const seq = ++reqSeq;
+  const more = $('#more');
+  more.disabled = true;
   try {
     const data = await (await fetch('/api/items?' + p)).json();
+    if (seq !== reqSeq) return;
     setSavedCount(data.saved);
-    renderFeedHead(data.items.length);
-    if (!data.items.length) {
+    state.matched = data.matched;
+    renderFeedHead();
+    const html = data.items.map(renderCard).join('');
+    if (append) feed.insertAdjacentHTML('beforeend', html);
+    else if (data.items.length) feed.innerHTML = html;
+    else {
       feed.innerHTML = state.saved
         ? `<div class="empty"><span class="big">★</span>보관함이 비어 있습니다.<br/>뉴스 카드의 “보관” 체크박스를 눌러 담아 보세요.</div>`
         : `<div class="empty"><span class="big">📭</span>표시할 뉴스가 없습니다.<br/>“지금 수집”을 눌러 보세요.</div>`;
-      return;
     }
-    feed.innerHTML = data.items
-      .map((it) => {
-        const when = it.published_at || it.fetched_at;
-        // 번역이 있으면 한국어 제목을 크게, 원문 제목은 작게. '원문 보기' 상태면 원문만
-        const ko = !state.original && it.title_ko;
-        const desc = state.original ? it.summary : it.summary_ko || it.summary;
-        return (
-          `<article class="card ${catClass(it.category)} ${it.saved_at ? 'saved' : ''}">` +
-          `<div class="avatar">${esc(initial(it.source_name))}</div>` +
-          `<div class="body">` +
-          `<div class="meta">` +
-          `<span class="src">${esc(it.source_name)}</span><span class="sep">·</span>` +
-          `<span class="cat">${esc(it.category)}</span><span class="sep">·</span>` +
-          `<span class="time">${timeAgo(when)}</span>` +
-          `<label class="keep" title="체크하면 보관함에 넣고, 보관 기간이 지나도 삭제하지 않습니다">` +
-          `<input type="checkbox" data-id="${esc(it.id)}" ${it.saved_at ? 'checked' : ''} /> 보관</label>` +
-          `</div>` +
-          `<h3><a href="${esc(it.link)}" target="_blank" rel="noopener">${esc(ko || it.title)}</a></h3>` +
-          (ko ? `<div class="orig">${esc(it.title)}</div>` : '') +
-          (it.ai_summary && !state.original
-            ? `<div class="ai"><span class="ai-label">✦ AI 요약</span><p>${esc(it.ai_summary)}</p></div>`
-            : desc ? `<p class="desc">${esc(desc)}</p>` : '') +
-          `</div></article>`
-        );
-      })
-      .join('');
+    renderMore();
   } catch (e) {
-    feed.innerHTML = `<div class="empty">뉴스를 불러오지 못했습니다.</div>`;
+    if (seq !== reqSeq) return;
+    if (append) toast('⚠ 더 불러오지 못했습니다');
+    else feed.innerHTML = `<div class="empty">뉴스를 불러오지 못했습니다.</div>`;
+  } finally {
+    if (seq === reqSeq) more.disabled = false;
   }
+}
+
+// 아직 안 보인 글이 있으면 '더 보기' 버튼 표시
+function renderMore() {
+  const shown = $('#feed').querySelectorAll('.card').length;
+  const rest = (state.matched || 0) - shown;
+  $('#more').hidden = rest <= 0;
+  $('#more').textContent = `더 보기 (${rest.toLocaleString()}건 남음)`;
+}
+
+function renderCard(it) {
+  const when = it.published_at || it.fetched_at;
+  // 번역이 있으면 한국어 제목을 크게, 원문 제목은 작게. '원문 보기' 상태면 원문만
+  const ko = !state.original && it.title_ko;
+  const desc = state.original ? it.summary : it.summary_ko || it.summary;
+  return (
+    `<article class="card ${catClass(it.category)} ${it.saved_at ? 'saved' : ''}">` +
+    `<div class="avatar">${esc(initial(it.source_name))}</div>` +
+    `<div class="body">` +
+    `<div class="meta">` +
+    `<span class="src">${esc(it.source_name)}</span><span class="sep">·</span>` +
+    `<span class="cat">${esc(it.category)}</span><span class="sep">·</span>` +
+    `<span class="time">${timeAgo(when)}</span>` +
+    `<label class="keep" title="체크하면 보관함에 넣고, 보관 기간이 지나도 삭제하지 않습니다">` +
+    `<input type="checkbox" data-id="${esc(it.id)}" ${it.saved_at ? 'checked' : ''} /> 보관</label>` +
+    `</div>` +
+    `<h3><a href="${esc(safeUrl(it.link))}" target="_blank" rel="noopener">${esc(ko || it.title)}</a></h3>` +
+    (ko ? `<div class="orig">${esc(it.title)}</div>` : '') +
+    (it.ai_summary && !state.original
+      ? `<div class="ai"><span class="ai-label">✦ AI 요약</span><p>${esc(it.ai_summary)}</p></div>`
+      : desc ? `<p class="desc">${esc(desc)}</p>` : '') +
+    `</div></article>`
+  );
 }
 
 // 소스 이름 첫 글자 ("YouTube · OpenAI" → O, "ollama/ollama 릴리스" → o)
@@ -200,11 +230,11 @@ function initial(name) {
   return (last[0] || '?').toUpperCase();
 }
 
-function renderFeedHead(n) {
+function renderFeedHead() {
   const title = state.saved ? '★ 보관함' : state.category === 'all' ? '최신 뉴스' : state.category;
   const src = state.source !== 'all' ? sources.find((s) => s.id === state.source)?.name : '';
   $('#feedHead').innerHTML =
-    `<h2>${esc(title)}</h2><span>${src ? esc(src) + ' · ' : ''}${state.q ? `“${esc(state.q)}” 검색 · ` : ''}${n}건</span>`;
+    `<h2>${esc(title)}</h2><span>${src ? esc(src) + ' · ' : ''}${state.q ? `“${esc(state.q)}” 검색 · ` : ''}${(state.matched || 0).toLocaleString()}건</span>`;
 }
 
 // ── 보관함 ──
@@ -234,7 +264,10 @@ $('#feed').addEventListener('change', async (e) => {
     toast(saved ? '★ 보관함에 넣었습니다' : '보관함에서 뺐습니다');
     if (state.saved && !saved) {
       card.remove();
+      state.matched -= 1;
+      renderFeedHead();
       if (!$('#feed .card')) loadItems();
+      else renderMore();
     }
   } catch (err) {
     cb.checked = !saved; // 실패하면 되돌림
@@ -243,6 +276,8 @@ $('#feed').addEventListener('change', async (e) => {
     cb.disabled = false;
   }
 });
+
+$('#more').addEventListener('click', () => loadItems({ append: true }));
 
 // ── 번역/원문 전환 (이 브라우저에 기억) ──
 try { state.original = localStorage.getItem('original') === '1'; } catch { /* ignore */ }

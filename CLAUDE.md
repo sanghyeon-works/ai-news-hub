@@ -48,7 +48,7 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 | `README.md`, `.env.example` | AI 요약 설명, 환경변수, **갤럭시 탭 설치 가이드**(proot 우분투·Claude Code 로그인·Termux:Boot 자동시작·Tailscale) 추가. |
 
 환경변수: `AI_SUMMARY`(on/off), `CLAUDE_BIN`, `SUMMARY_MODEL`(기본 haiku), `SUMMARY_MAX_PER_RUN`(기본 5).
-번역(10-30 추가): `AI_TRANSLATE`, `TRANSLATE_MODEL`, `TRANSLATE_BATCH`(10), `TRANSLATE_MAX_PER_RUN`(30).
+번역(10-30 추가): `AI_TRANSLATE`, `TRANSLATE_MODEL`, `TRANSLATE_BATCH`(5), `TRANSLATE_MAX_PER_RUN`(0=무제한).
 
 검증: PC(Windows, Claude Code 2.1.x Pro 로그인)에서 `npm run collect` → 9건 요약 성공, 대시보드 표시 확인.
 
@@ -61,7 +61,8 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 - Windows 요약 시간 초과 시 `taskkill /T` 로 claude 프로세스까지 종료.
 - `ai-news-hub.zip` git 추적 해제 + `.gitignore` 에 `*.zip`.
 - **제목·설명 한국어 번역** (`src/translator.js`): 모든 소스의 title/summary 를 `claude -p` 로 번역해 `title_ko`/`summary_ko`
-  저장. 구독 사용량 절약을 위해 **10건을 JSON 배열로 묶어 1회 호출**, 회차당 최대 30건(호출 3회), 실패 시 회차 중단·3회 재시도.
+  저장. 구독 사용량 절약을 위해 **5건을 JSON 배열로 묶어 1회 호출**(10건은 1~2분 걸려 느린 탭에서 시간 초과 우려), 회차당 개수 제한 없음(사용자 요청 — 수집된 글은 전부 번역, `TRANSLATE_MAX_PER_RUN` 으로 제한 가능), 실패 시 회차 중단·3회 재시도.
+  번역은 DB 에 저장되므로 대시보드를 볼 때는 claude 를 호출하지 않음.
   제목에 한글이 있으면 skip. 유튜브 요약 소스는 설명 대신 AI 요약이 보이므로 설명은 번역 안 함.
   claude 호출은 `src/claude.js` 로 분리, 수집 후 `src/ai-jobs.js` 의 `runAiJobs()` 가 요약 → 번역 순서로 한 번에 하나씩 실행.
 - 대시보드 디자인 개편: Pretendard 폰트(CDN), 카테고리별 색, 소스 이니셜 아바타, 수집 현황 통계 타일, "원문 보기" 토글

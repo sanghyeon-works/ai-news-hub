@@ -5,8 +5,8 @@
 // 환경변수:
 //   AI_TRANSLATE           - off 면 번역 기능 끔 (기본 on)
 //   TRANSLATE_MODEL        - 번역 모델 (기본 'haiku')
-//   TRANSLATE_BATCH        - claude 1회 호출에 묶는 글 수 (기본 10)
-//   TRANSLATE_MAX_PER_RUN  - 수집 1회당 번역할 최대 글 수 (기본 30 = 호출 3회)
+//   TRANSLATE_BATCH        - claude 1회 호출에 묶는 글 수 (기본 5, 느린 기기에서도 시간 초과 안 나게)
+//   TRANSLATE_MAX_PER_RUN  - 수집 1회당 번역할 최대 글 수 (기본 0 = 제한 없음, 수집된 글을 전부 번역)
 import { runClaude } from './claude.js';
 import { SOURCES } from './sources.js';
 import { pendingTranslations, saveTranslation, markTranslation, translationStats } from './storage.js';
@@ -14,12 +14,13 @@ import { pendingTranslations, saveTranslation, markTranslation, translationStats
 const int = (v, d) => (Number.isNaN(parseInt(v)) ? d : parseInt(v));
 const ENABLED = (process.env.AI_TRANSLATE || 'on').toLowerCase() !== 'off';
 const MODEL = process.env.TRANSLATE_MODEL || 'haiku';
-const BATCH = Math.max(1, int(process.env.TRANSLATE_BATCH, 10));
-const MAX_PER_RUN = int(process.env.TRANSLATE_MAX_PER_RUN, 30);
+const BATCH = Math.max(1, int(process.env.TRANSLATE_BATCH, 5));
+const MAX_PER_RUN = int(process.env.TRANSLATE_MAX_PER_RUN, 0);
 const TIMEOUT_MS = 180000;
 
 const HANGUL = /[가-힣]/;
-// 유튜브 요약 소스는 AI 요약(한국어)이 설명 대신 보이므로 설명은 번역하지 않음 (요약을 건너뛴 영상만 번역)
+// 유튜브 요약 소스는 AI 요약(한국어)이 설명 대신 보이므로 설명은 번역하지 않음
+// (요약을 건너뛰었거나 3회 실패해 요약이 안 생길 영상만 설명까지 번역)
 const SUMMARIZE_IDS = new Set(SOURCES.filter((s) => s.summarize).map((s) => s.id));
 
 export function translationStatus() {
@@ -28,7 +29,8 @@ export function translationStatus() {
 
 function needsSummary(item) {
   if (!item.summary) return false;
-  if (SUMMARIZE_IDS.has(item.source_id) && item.ai_status !== 'skip') return false;
+  const noAiSummary = item.ai_status === 'skip' || (item.ai_status === 'error' && item.ai_tries >= 3);
+  if (SUMMARIZE_IDS.has(item.source_id) && !noAiSummary) return false;
   return true;
 }
 
@@ -56,13 +58,13 @@ function parseResult(text) {
   return new Map(arr.map((r) => [Number(r.i), r]));
 }
 
-// 번역 대기 글을 최신순으로 MAX_PER_RUN 개까지 BATCH 개씩 묶어 처리
+// 번역 대기 글을 최신순으로 (MAX_PER_RUN 이 있으면 그 개수까지) BATCH 개씩 묶어 처리
 export async function translatePending({ quiet = false } = {}) {
   const result = { done: 0, skipped: 0, failed: 0 };
-  if (!ENABLED || MAX_PER_RUN <= 0) return result;
+  if (!ENABLED) return result;
   const log = (...a) => { if (!quiet) console.log(...a); };
 
-  const items = pendingTranslations(MAX_PER_RUN);
+  const items = pendingTranslations(MAX_PER_RUN > 0 ? MAX_PER_RUN : -1); // SQLite LIMIT -1 = 제한 없음
   // 제목이 이미 한국어면 번역할 필요 없음
   const todo = [];
   for (const it of items) {

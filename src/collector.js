@@ -47,6 +47,16 @@ function plain(text, max = 5000) {
   return s.length > max ? s.slice(0, max) : s;
 }
 
+// http(s) 링크만 허용 (피드가 javascript: 같은 링크를 넣어도 대시보드에서 실행되지 않게). 아니면 null
+function httpUrl(href, base) {
+  try {
+    const u = new URL(href, base);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u : null;
+  } catch {
+    return null;
+  }
+}
+
 // YouTube 피드는 설명이 <media:group><media:description> 안에 들어 있음
 function mediaDescriptionOf(it) {
   const d = it.mediaDescription || it.mediaGroup?.['media:description']?.[0];
@@ -81,16 +91,18 @@ async function collectRss(source) {
       clean(it['content:encodedSnippet']) ||
       clean(it.summary) ||
       clean(it.content);
+    const link = httpUrl(it.link)?.toString() || null;
     return {
-      id: `${source.id}::${guid || it.link}`,
+      id: `${source.id}::${guid || link}`,
       source_id: source.id,
       source_name: source.name,
       category: source.category,
       title: clean(it.title, 300) || '(제목 없음)',
-      link: it.link,
+      link,
       author: authorOf(it),
       summary,
-      content: plain(mediaDesc || it['content:encoded'] || it.content || it.summary),
+      // 요약용 원문은 요약하는 소스만 저장 (DB 크기 절약)
+      content: source.summarize ? plain(mediaDesc || it['content:encoded'] || it.content || it.summary) : null,
       published_at: toEpoch(it.isoDate || it.pubDate),
     };
   }).filter((it) => it.link);
@@ -114,15 +126,10 @@ async function collectScrape(source) {
   const items = [];
 
   const push = (href, titleRaw) => {
-    if (!href) return;
-    let abs, path;
-    try {
-      const u = new URL(href, base);
-      abs = u.toString();
-      path = u.pathname;
-    } catch {
-      return;
-    }
+    const u = href && httpUrl(href, base);
+    if (!u) return;
+    const abs = u.toString();
+    const path = u.pathname;
     if (linkRe && !linkRe.test(path)) return; // 패턴이 지정된 경우만 필터
     if (seen.has(abs)) return;
     seen.add(abs);
@@ -174,8 +181,23 @@ async function collectSource(source) {
   return collectRss(source);
 }
 
-// 전체 수집 1회 실행
-export async function collectAll({ quiet = false } = {}) {
+// 전체 수집 1회 실행. 자동 수집(cron)과 '지금 수집'이 겹치면 나중 것은 CollectBusyError
+export class CollectBusyError extends Error {
+  constructor() { super('이미 수집이 진행 중입니다.'); }
+}
+
+let collecting = false;
+export async function collectAll(opts = {}) {
+  if (collecting) throw new CollectBusyError();
+  collecting = true;
+  try {
+    return await runCollect(opts);
+  } finally {
+    collecting = false;
+  }
+}
+
+async function runCollect({ quiet = false } = {}) {
   const sources = enabledSources();
   const runId = startRun();
   const detail = [];

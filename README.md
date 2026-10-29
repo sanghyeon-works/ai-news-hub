@@ -11,7 +11,7 @@ OpenAI · Anthropic · Google · GitHub · Hugging Face · YouTube 등 여러 �
 - **보관함**: 카드의 “보관” 체크박스로 담아 두면 "★ 보관함" 탭에서 모아 보고, 기간이 지나도 삭제되지 않음
 - 카테고리/소스 필터, 제목·내용 검색, "지금 수집" 버튼
 - **유튜브 새 영상 AI 요약**: Claude Pro 구독으로 로그인한 Claude Code(`claude -p`)로 한국어 요약 (API 키 불필요)
-- **제목·설명 한국어 번역**: 같은 방식으로 모든 글의 제목·설명을 번역(10건씩 묶어 1회 호출). 대시보드 "원문 보기" 버튼으로 전환
+- **제목·설명 한국어 번역**: 같은 방식으로 모든 글의 제목·설명을 번역(5건씩 묶어 1회 호출). 대시보드 "원문 보기" 버튼으로 전환
 
 ## 요구 사항
 
@@ -48,8 +48,8 @@ npm run collect
 | `SUMMARY_MAX_PER_RUN` | `5` | 수집 1회당 요약할 최대 영상 수 |
 | `AI_TRANSLATE` | `on` | `off` 면 제목·설명 번역 끔 |
 | `TRANSLATE_MODEL` | `haiku` | 번역 모델 |
-| `TRANSLATE_BATCH` | `10` | claude 1회 호출에 묶어 번역할 글 수 |
-| `TRANSLATE_MAX_PER_RUN` | `30` | 수집 1회당 번역할 최대 글 수 (= 호출 3회) |
+| `TRANSLATE_BATCH` | `5` | claude 1회 호출에 묶어 번역할 글 수 |
+| `TRANSLATE_MAX_PER_RUN` | `0` | 수집 1회당 번역할 최대 글 수. `0` 이면 제한 없이 새로 수집된 글을 전부 번역 |
 
 예) 포트 8080 + 1시간마다:
 

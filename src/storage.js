@@ -112,8 +112,8 @@ export function saveItems(items) {
   return inserted;
 }
 
-// 필터: { category, source_id, q(검색어), saved(보관함만), limit, offset }
-export function getItems({ category, source_id, q, saved = false, limit = 100, offset = 0 } = {}) {
+// 필터: { category, source_id, q(검색어), saved(보관함만) } → WHERE 절과 파라미터
+function filterClause({ category, source_id, q, saved = false } = {}) {
   const where = [];
   const params = [];
   if (saved) where.push('saved_at IS NOT NULL');
@@ -123,21 +123,28 @@ export function getItems({ category, source_id, q, saved = false, limit = 100, o
     where.push('(title LIKE ? OR summary LIKE ? OR ai_summary LIKE ? OR title_ko LIKE ? OR summary_ko LIKE ?)');
     params.push(...Array(5).fill(`%${q}%`));
   }
-  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  return { clause: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+}
+
+// 필터 + 페이지(limit, offset)로 목록 조회
+export function getItems({ limit = 100, offset = 0, ...filter } = {}) {
+  const { clause, params } = filterClause(filter);
+  const saved = !!filter.saved;
   // content(원문)는 화면에 안 쓰므로 응답에서 제외
   const sql = `
     SELECT id, source_id, source_name, category, title, link, author, summary,
            ai_summary, title_ko, summary_ko, published_at, fetched_at, saved_at
     FROM items
     ${clause}
-    ORDER BY ${saved ? 'saved_at DESC' : 'COALESCE(published_at, fetched_at) DESC'}
+    ORDER BY ${saved ? 'saved_at DESC' : 'COALESCE(published_at, fetched_at) DESC'}, id  -- id: 같은 시각 글의 순서 고정 (더 보기 중복 방지)
     LIMIT ? OFFSET ?
   `;
   return db.prepare(sql).all(...params, limit, offset);
 }
 
-export function countItems() {
-  return db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
+export function countItems(filter) {
+  const { clause, params } = filterClause(filter);
+  return db.prepare(`SELECT COUNT(*) AS n FROM items ${clause}`).get(...params).n;
 }
 
 // ── 보관함 ──
@@ -210,6 +217,13 @@ export function markSummary(id, status) {
     UPDATE items SET ai_status = ?, ai_tries = COALESCE(ai_tries, 0) + 1
     WHERE id = ?
   `).run(status, id);
+  // 요약을 끝내 못 만들게 된 영상은 설명이 그대로 보이는데, 번역 때는 요약이 생길 줄 알고 설명을 건너뛰었음
+  // → 번역 대기로 되돌려 설명까지 다시 번역
+  db.prepare(`
+    UPDATE items SET tr_status = NULL, tr_tries = 0
+    WHERE id = ? AND (ai_status = 'skip' OR ai_tries >= 3)
+      AND tr_status = 'done' AND summary IS NOT NULL AND summary_ko IS NULL
+  `).run(id);
 }
 
 export function summaryStats(sourceIds) {
@@ -230,7 +244,7 @@ const TR_PENDING = `tr_status IS NULL OR (tr_status = 'error' AND COALESCE(tr_tr
 
 export function pendingTranslations(limit) {
   return db.prepare(`
-    SELECT id, source_id, title, summary, ai_status
+    SELECT id, source_id, title, summary, ai_status, ai_tries
     FROM items
     WHERE ${TR_PENDING}
     ORDER BY saved_at IS NULL, COALESCE(published_at, fetched_at) DESC

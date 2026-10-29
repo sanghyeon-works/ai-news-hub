@@ -342,6 +342,25 @@ button { font-family: inherit; }
 .card.saved { border-color: color-mix(in srgb, var(--yellow) 45%, var(--border)); }
 .card.saved .keep { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 40%, transparent); background: var(--yellow-soft); }
 
+/* 더 보기 */
+.more {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all .15s;
+}
+.more:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.more:disabled { opacity: .6; cursor: wait; }
+.more[hidden] { display: none; }
+
 /* 카테고리 색 */
 .cat-0 { --cc: var(--c0); }
 .cat-1 { --cc: var(--c1); }
@@ -432,9 +451,27 @@ button { font-family: inherit; }
 
 /* ── 모바일 ── */
 @media (max-width: 900px) {
-  .layout { grid-template-columns: 1fr; padding: 16px 16px 48px; }
-  .side { position: static; }
-  .sourcelist { max-height: 220px; }
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 16px 16px 48px; }
+  .side { position: static; order: -1; gap: 10px; }
+  .panel { padding: 12px; }
+  .panel h2, .runbox { display: none; }
+  .stats { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+  .stat { padding: 8px 10px; }
+  .stat b { font-size: 16px; }
+  .stat small { display: none; }
+  .sourcelist {
+    flex-direction: row;
+    gap: 6px;
+    max-height: none;
+    margin: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sourcelist::-webkit-scrollbar { display: none; }
+  .srow { flex: none; border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; }
+  .srow .nm { overflow: visible; }
+  .srow.active { border-color: var(--accent); }
+  .srow.off { display: none; }
   .topbar-inner { padding: 12px 16px 8px; }
   .tabs { padding: 4px 16px 10px; }
   .actions { width: 100%; }
