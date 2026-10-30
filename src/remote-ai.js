@@ -39,8 +39,14 @@ const store = Object.fromEntries(
     .map((op) => [op, (...a) => call(op, ...a)]),
 );
 
+// 번역할 글이 많으면 한 회차가 반복 간격보다 길어질 수 있음 → 앞 회차가 끝나기 전엔 건너뜀 (같은 글 이중 번역 방지)
+let running = false;
 async function runOnce() {
   const at = new Date().toLocaleString('ko-KR');
+  if (running) {
+    console.log(`[${at}] 이전 회차가 아직 진행 중이라 건너뜀`);
+    return;
+  }
   try {
     await fetch(`${base}/api/status`, { signal: AbortSignal.timeout(10000) });
   } catch (e) {
@@ -48,11 +54,14 @@ async function runOnce() {
     return;
   }
   console.log(`[${at}] ${base} 처리 시작`);
+  running = true;
   try {
     await summarizePending({ store });
     await translatePending({ store });
   } catch (e) {
     console.error('  ✗ 처리 중 오류 —', e.message);
+  } finally {
+    running = false;
   }
 }
 

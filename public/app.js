@@ -26,7 +26,7 @@ function timeAgo(epoch) {
 
 // http(s) 링크만 그대로 쓰고, 그 외(javascript: 등)는 막음 — 수집 단계에서도 거르지만 이중 안전장치
 function safeUrl(u) {
-  return /^https?:///i.test(u || '') ? u : '#';
+  return /^https?:\/\//i.test(u || '') ? u : '#';
 }
 
 // 카테고리별 색 클래스 (styles.css 의 .cat-0 ~ .cat-5)

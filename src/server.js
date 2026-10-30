@@ -22,8 +22,9 @@ app.use(express.json());
 app.get('/api/items', (req, res) => {
   const { category, source, q } = req.query;
   const saved = req.query.saved === '1';
-  const limit = Math.min(parseInt(req.query.limit) || 100, 300);
-  const offset = parseInt(req.query.offset) || 0;
+  // 음수 limit 은 SQLite 에서 '제한 없음'이라 1~300 으로 고정
+  const limit = Math.min(Math.max(parseInt(req.query.limit) || 100, 1), 300);
+  const offset = Math.max(parseInt(req.query.offset) || 0, 0);
   const filter = { category, source_id: source, q, saved };
   const items = getItems({ ...filter, limit, offset });
   // matched: 이 필터에 맞는 전체 개수 ('더 보기' 판단용)
