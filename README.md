@@ -10,7 +10,7 @@ OpenAI · Anthropic · Google · GitHub · Hugging Face · YouTube 등 여러 �
 - **2주 보관**: 발행일 기준 14일이 지난 글은 자동 삭제 (`RETENTION_DAYS` 로 변경)
 - **보관함**: 카드의 “보관” 체크박스로 담아 두면 "★ 보관함" 탭에서 모아 보고, 기간이 지나도 삭제되지 않음
 - 카테고리/소스 필터, 제목·내용 검색, "지금 수집" 버튼
-- **유튜브 새 영상 AI 요약**: Claude Pro 구독으로 로그인한 Claude Code(`claude -p`)로 한국어 요약 (API 키 불필요)
+- **기사·영상 AI 요약**: 기사는 원문 페이지 본문을 긁어와, Claude Pro 구독으로 로그인한 Claude Code(`claude -p`)로 한국어 요약 (API 키 불필요)
 - **제목·설명 한국어 번역**: 같은 방식으로 모든 글의 제목·설명을 번역(5건씩 묶어 1회 호출). 대시보드 "원문 보기" 버튼으로 전환
 
 ## 요구 사항
@@ -45,7 +45,7 @@ npm run collect
 | `AI_SUMMARY` | `on` | `off` 면 AI 요약 끔 |
 | `CLAUDE_BIN` | `claude` | claude 실행 파일 경로 (PATH 에 없을 때) |
 | `SUMMARY_MODEL` | `haiku` | 요약 모델. 구독 사용량 절약용으로 haiku 기본 |
-| `SUMMARY_MAX_PER_RUN` | `5` | 수집 1회당 요약할 최대 영상 수 |
+| `SUMMARY_MAX_PER_RUN` | `0` | 수집 1회당 요약할 최대 글 수 (0 = 제한 없음) |
 | `AI_TRANSLATE` | `on` | `off` 면 제목·설명 번역 끔 |
 | `TRANSLATE_MODEL` | `haiku` | 번역 모델 |
 | `TRANSLATE_BATCH` | `5` | claude 1회 호출에 묶어 번역할 글 수 |
@@ -95,18 +95,21 @@ PORT=8080 CRON="0 * * * *" npm start
   정확도를 높이려면 `src/collector.js` 의 `collectScrape` 에서 Anthropic 전용
   셀렉터를 추가하면 됩니다. (개선 여지 있는 부분)
 
-## 유튜브 AI 요약
+## AI 요약 (기사·유튜브)
 
-`summarize: true` 인 소스(기본: 유튜브 3개 채널)의 새 영상을 수집 직후 한국어 2~4줄로 요약해
-대시보드 카드에 **AI 요약** 상자로 보여줍니다.
+모든 소스(`summarize: false` 로 뺀 소스 제외)의 새 글을 수집 직후 한국어로 요약해
+대시보드 카드에 **AI 요약** 상자로 보여줍니다. 수집 뒤 번역 → 요약 순서로 실행됩니다.
 
-- **요약 원문**: 유튜브 공식 RSS 의 **제목 + 영상 설명**. 자막은 쓰지 않습니다
+- **기사 원문**: 피드에 본문이 충분히(1500자 이상) 들어 있으면 그것을, 아니면 기사 페이지를 받아
+  메뉴·푸터 등을 걷어낸 본문(최대 8000자)을 씁니다. 핵심 3~5줄 + "→ 왜 중요한지" 한 줄로 요약·해설.
+  사이트가 막거나 본문을 못 찾으면 피드 설명으로 대신하고, 그것도 없으면 다음 회차에 재시도(최대 3회).
+- **유튜브 원문**: 유튜브 공식 RSS 의 **제목 + 영상 설명**. 자막은 쓰지 않습니다
   (공식 API 로는 남의 영상 자막을 받을 수 없음). 그래서 설명이 충실한 영상일수록 요약이 좋고,
   설명이 거의 없는 영상(쇼츠 등)은 요약하지 않고 건너뜁니다.
 - **호출 방식**: `claude -p --model haiku --tools ""` 를 비대화형으로 실행. 서버가 도는 기기에
   Claude Code 가 설치돼 있고 **Claude Pro 계정으로 로그인**돼 있어야 합니다.
-- **사용량**: claude.ai·다른 Claude Code 사용과 Pro 한도를 공유합니다. 수집 1회(2시간)에 최대 5건만
-  처리하고, 실패하면(한도 초과·로그인 만료 등) 그 회차는 바로 멈춘 뒤 다음 회차에 재시도(최대 3회)합니다.
+- **사용량**: claude.ai·다른 Claude Code 사용과 Pro 한도를 공유합니다. 기본은 수집된 글을 **전부** 요약하므로
+  사용량이 많습니다 — 한도가 빠듯하면 `SUMMARY_MAX_PER_RUN=5` 처럼 제한하세요. 실패하면(한도 초과·로그인 만료 등) 그 회차는 바로 멈춘 뒤 다음 회차에 재시도(최대 3회)합니다.
 - 진행 상황은 대시보드 오른쪽 "마지막 수집" 상자의 **AI 요약 n건 완료 · 대기 n** 에서 확인.
 
 ## 갤럭시 탭(안드로이드)에서 상시 운영
@@ -176,9 +179,10 @@ src/
   storage.js      node:sqlite 저장소 + 중복제거/조회/정리(14일)/보관함
   collector.js    RSS 파싱 + 스크래핑, 전체 수집 1회
   claude.js       claude -p 호출 공통 모듈
-  summarizer.js   유튜브 새 영상 AI 요약
+  summarizer.js   기사·유튜브 AI 요약
+  article.js      기사 페이지에서 본문만 추출 (요약용)
   translator.js   제목·설명 한국어 번역 (묶음 호출)
-  ai-jobs.js      수집 뒤 요약 → 번역 순서로 실행
+  ai-jobs.js      수집 뒤 번역 → 요약 순서로 실행
   remote-ai.js    다른 기기 서버의 글을 이 PC 의 claude 로 대신 요약·번역 (npm run remote-ai)
   scheduler.js    node-cron (기본 2시간마다)
   server.js       Express 서버 + API + 스케줄러 시작

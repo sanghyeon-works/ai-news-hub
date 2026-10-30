@@ -56,8 +56,8 @@ async function runOnce() {
   console.log(`[${at}] ${base} 처리 시작`);
   running = true;
   try {
-    await summarizePending({ store });
     await translatePending({ store });
+    await summarizePending({ store });
   } catch (e) {
     console.error('  ✗ 처리 중 오류 —', e.message);
   } finally {

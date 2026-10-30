@@ -188,18 +188,18 @@ export function lastRun() {
 }
 
 // ── AI 요약 ──
-// 요약 대기 중인 글 (지정한 소스, 최신순). 실패는 3회까지 재시도.
+// 요약 대기 중인 글 (지정한 소스, 최신순, 보관함 글 우선). 실패는 3회까지 재시도. limit -1 = 제한 없음
+// content 가 비어 있는 글(스크래핑·피드에 본문 없음)은 요약할 때 기사 페이지에서 본문을 받아옴
+const SUM_PENDING = `ai_summary IS NULL AND COALESCE(ai_status, '') <> 'skip' AND COALESCE(ai_tries, 0) < 3`;
+
 export function pendingSummaries(sourceIds, limit) {
   if (!sourceIds.length) return [];
   const marks = sourceIds.map(() => '?').join(',');
   return db.prepare(`
-    SELECT id, source_name, title, content
+    SELECT id, source_id, source_name, title, link, content
     FROM items
-    WHERE source_id IN (${marks})
-      AND ai_summary IS NULL AND content IS NOT NULL
-      AND COALESCE(ai_status, '') <> 'skip'
-      AND COALESCE(ai_tries, 0) < 3
-    ORDER BY COALESCE(published_at, fetched_at) DESC
+    WHERE source_id IN (${marks}) AND ${SUM_PENDING}
+    ORDER BY saved_at IS NULL, COALESCE(published_at, fetched_at) DESC
     LIMIT ?
   `).all(...sourceIds, limit);
 }
@@ -217,7 +217,7 @@ export function markSummary(id, status) {
     UPDATE items SET ai_status = ?, ai_tries = COALESCE(ai_tries, 0) + 1
     WHERE id = ?
   `).run(status, id);
-  // 요약을 끝내 못 만들게 된 영상은 설명이 그대로 보이는데, 번역 때는 요약이 생길 줄 알고 설명을 건너뛰었음
+  // 요약을 끝내 못 만들게 된 글은 설명이 그대로 보이는데, 번역 때는 요약이 생길 줄 알고 설명을 건너뛰었음
   // → 번역 대기로 되돌려 설명까지 다시 번역
   db.prepare(`
     UPDATE items SET tr_status = NULL, tr_tries = 0
@@ -232,8 +232,7 @@ export function summaryStats(sourceIds) {
   return db.prepare(`
     SELECT
       SUM(CASE WHEN ai_summary IS NOT NULL THEN 1 ELSE 0 END) AS done,
-      SUM(CASE WHEN ai_summary IS NULL AND content IS NOT NULL AND COALESCE(ai_status, '') <> 'skip'
-               AND COALESCE(ai_tries, 0) < 3 THEN 1 ELSE 0 END) AS pending
+      SUM(CASE WHEN ${SUM_PENDING} THEN 1 ELSE 0 END) AS pending
     FROM items WHERE source_id IN (${marks})
   `).get(...sourceIds);
 }

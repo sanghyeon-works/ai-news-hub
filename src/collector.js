@@ -63,8 +63,8 @@ function mediaDescriptionOf(it) {
   return typeof d === 'string' ? d : (d?._ || null);
 }
 
-// 타임아웃 있는 GET. fetch 는 gzip 응답을 자동으로 풀어줌
-async function fetchText(url, accept) {
+// 타임아웃 있는 GET. fetch 는 gzip 응답을 자동으로 풀어줌 (기사 본문 추출 src/article.js 도 사용)
+export async function fetchText(url, accept) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
@@ -101,8 +101,8 @@ async function collectRss(source) {
       link,
       author: authorOf(it),
       summary,
-      // 요약용 원문은 요약하는 소스만 저장 (DB 크기 절약)
-      content: source.summarize ? plain(mediaDesc || it['content:encoded'] || it.content || it.summary) : null,
+      // 요약용 원문 (피드에 본문이 통째로 들어 있으면 기사 페이지를 따로 받지 않아도 됨)
+      content: source.summarize !== false ? plain(mediaDesc || it['content:encoded'] || it.content || it.summary) : null,
       published_at: toEpoch(it.isoDate || it.pubDate),
     };
   }).filter((it) => it.link);

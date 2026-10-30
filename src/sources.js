@@ -10,7 +10,8 @@
 //   category  - 대시보드 그룹/필터용 분류
 //   homepage  - '이 소스 열기' 링크
 //   enabled   - false 면 수집 건너뜀 (키/주소가 준비되면 true 로)
-//   summarize - true 면 새 글을 claude CLI 로 한국어 요약 (src/summarizer.js)
+//   summarize - false 면 AI 요약 안 함. 기본은 모든 소스의 새 글을 claude CLI 로 한국어 요약 (src/summarizer.js)
+//               유튜브는 제목+설명, 기사는 피드 본문 또는 기사 페이지에서 받은 본문으로 요약
 //
 // scrape 전용:
 //   linkPattern - href(경로)에 적용할 정규식 (문자열). 예: '^/news/'
@@ -143,7 +144,6 @@ export const SOURCES = [
     url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCXZCJLdBC09xxGZ6gcdrc6A',
     homepage: 'https://www.youtube.com/@OpenAI',
     enabled: true,
-    summarize: true, // 새 영상을 claude 로 한국어 요약
   },
   {
     id: 'yt-deepmind',
@@ -153,7 +153,6 @@ export const SOURCES = [
     url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCP7jMXSY2xbc3KCAE0MHQ-A',
     homepage: 'https://www.youtube.com/@Google_DeepMind',
     enabled: true,
-    summarize: true, // 새 영상을 claude 로 한국어 요약
   },
   {
     id: 'yt-twominute',
@@ -163,7 +162,6 @@ export const SOURCES = [
     url: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCbfYPyITQ-7l4upoX8nvctg',
     homepage: 'https://www.youtube.com/@TwoMinutePapers',
     enabled: true,
-    summarize: true, // 새 영상을 claude 로 한국어 요약
   },
 
   // ───────────── SNS ─────────────
@@ -184,4 +182,9 @@ export const CATEGORIES = [...new Set(SOURCES.map((s) => s.category))];
 
 export function enabledSources() {
   return SOURCES.filter((s) => s.enabled && s.url);
+}
+
+// AI 요약 대상 소스 id
+export function summarizeSourceIds() {
+  return SOURCES.filter((s) => s.enabled && s.summarize !== false).map((s) => s.id);
 }

@@ -8,7 +8,7 @@
 //   TRANSLATE_BATCH        - claude 1회 호출에 묶는 글 수 (기본 5, 느린 기기에서도 시간 초과 안 나게)
 //   TRANSLATE_MAX_PER_RUN  - 수집 1회당 번역할 최대 글 수 (기본 0 = 제한 없음, 수집된 글을 전부 번역)
 import { runClaude } from './claude.js';
-import { SOURCES } from './sources.js';
+import { summarizeSourceIds } from './sources.js';
 import { pendingTranslations, saveTranslation, markTranslation, translationStats } from './storage.js';
 
 const int = (v, d) => (Number.isNaN(parseInt(v)) ? d : parseInt(v));
@@ -19,9 +19,9 @@ const MAX_PER_RUN = int(process.env.TRANSLATE_MAX_PER_RUN, 0);
 const TIMEOUT_MS = 180000;
 
 const HANGUL = /[가-힣]/;
-// 유튜브 요약 소스는 AI 요약(한국어)이 설명 대신 보이므로 설명은 번역하지 않음
-// (요약을 건너뛰었거나 3회 실패해 요약이 안 생길 영상만 설명까지 번역)
-const SUMMARIZE_IDS = new Set(SOURCES.filter((s) => s.summarize).map((s) => s.id));
+// AI 요약 소스는 요약(한국어)이 설명 대신 보이므로 설명은 번역하지 않음
+// (요약을 건너뛰었거나 3회 실패해 요약이 안 생길 글만 설명까지 번역)
+const SUMMARIZE_IDS = new Set(summarizeSourceIds());
 
 export function translationStatus() {
   return { enabled: ENABLED, model: MODEL, ...translationStats() };

@@ -2,7 +2,7 @@
 
 다른 PC/노트북의 Claude 세션이 이어서 작업할 수 있도록 지금까지의 변경 내용과 방향성을 정리한 문서.
 사용법·설치법 자체는 [README.md](README.md) 에 있으니 여기서는 **맥락·결정·남은 일**만 다룬다.
-(최종 갱신: 2026-10-30)
+(최종 갱신: 2026-10-31)
 
 ## 프로젝트 한 줄 요약
 
@@ -68,6 +68,17 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 - 대시보드 디자인 개편: Pretendard 폰트(CDN), 카테고리별 색, 소스 이니셜 아바타, 수집 현황 통계 타일, "원문 보기" 토글
   (브라우저 localStorage 에 기억), 다크/라이트·모바일 대응.
 
+## 2026-10-31 작업 내역 (기사 본문 AI 요약)
+
+- 사용자 요청: 유튜브뿐 아니라 **모든 기사도 원문을 긁어와 한국어 요약·해설**, 번역과 마찬가지로 **회차 제한 없이 전부 자동**.
+  (사용량 많다는 점 안내함 — 줄이려면 `SUMMARY_MAX_PER_RUN`)
+- `src/article.js`(신규): 기사 페이지에서 nav/footer/script 등 제거 후 article→main→body 의 p·제목·li 텍스트 추출(최대 8000자).
+- `summarizer.js`: 피드 본문 1500자 이상이면 그대로, 아니면 기사 페이지 본문(더 긴 쪽). 받기 실패 시 그 글만 error(회차 중단 안 함).
+  기사 프롬프트는 핵심 3~5줄 + `→` 중요성 한 줄. 유튜브(링크로 판별)는 기존 프롬프트 그대로. `SUMMARY_MAX_PER_RUN` 기본 0(무제한).
+- `sources.js`: `summarize` 는 이제 기본 on, `false` 로만 제외. `summarizeSourceIds()` 를 여기로 옮김(번역기도 사용).
+- `collector.js`: 모든 소스의 피드 본문을 `content` 에 저장. `storage.pendingSummaries` 는 content 없는 글도 대상, link 반환, 보관함 글 우선.
+- `ai-jobs.js`/`remote-ai.js`: 순서를 **번역 → 요약**으로 변경 (요약 대기가 많아도 제목은 금방 한국어가 되게).
+
 ## 중요한 결정 / 제약 — 이어서 작업할 때 지킬 것
 
 - **영상 자막은 사용하지 않는다.** 유튜브 player API 를 안드로이드 앱 클라이언트로 위장해 자막을 받는 방식을
@@ -90,7 +101,7 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 
 ## 남은 일 / 다음 후보
 
-- [ ] 탭: 재부팅 후 자동 시작, 탭에서 번역·요약이 실제로 끝까지 도는지 확인.
+- [ ] 탭: 재부팅 후 자동 시작 확인. (탭에서 번역·유튜브 요약이 도는 것은 10-31 확인, 기사 요약은 미확인)
 - [x] README 탭 설치 안내를 Termux 기본 Node + Claude Code 2.1.112 방식으로 교체, `remote-ai` 사용법 추가.
 - 메모: `/api/ai/:op` 는 작업별 인자 검사 + try/catch 필수 (Express 4 는 async 예외를 못 잡아 잘못된 요청 하나로 서버가 죽던 버그 수정, 10-30).
 - [ ] 커밋/푸시는 사용자 요청 시에만 (origin: `shju0924-ai/ai-news-hub`, 첫 커밋 `4e9608f` 있음).
