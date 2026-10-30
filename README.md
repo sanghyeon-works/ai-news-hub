@@ -1,6 +1,6 @@
 # 🗞️ AI 뉴스 허브
 
-OpenAI · Anthropic · Google · GitHub · Hugging Face · YouTube 등 여러 소스를
+OpenAI · Anthropic · Google · xAI · Hugging Face · AI타임스 · GeekNews · YouTube 등 여러 소스를
 **2시간마다 자동으로 모아** 웹 대시보드 한 화면에서 보여주는 Node.js 서버입니다.
 
 - 전부 **Node.js** (Express 서버 + 자체 대시보드), 추가 DB 설치 불필요(Node 내장 SQLite 사용)
@@ -9,6 +9,7 @@ OpenAI · Anthropic · Google · GitHub · Hugging Face · YouTube 등 여러 �
 - **중복 제거**: 같은 글은 한 번만 저장
 - **2주 보관**: 발행일 기준 14일이 지난 글은 자동 삭제 (`RETENTION_DAYS` 로 변경)
 - **보관함**: 카드의 “보관” 체크박스로 담아 두면 "★ 보관함" 탭에서 모아 보고, 기간이 지나도 삭제되지 않음
+- 범용 소스(GeekNews)는 **제목에 AI 관련 단어가 있는 글만** 수집 (`keywords`)
 - 카테고리/소스 필터, 제목·내용 검색, "지금 수집" 버튼
 - **기사·영상 AI 요약**: 기사는 원문 페이지 본문을 긁어와, Claude Pro 구독으로 로그인한 Claude Code(`claude -p`)로 한국어 요약 (API 키 불필요)
 - **제목·설명 한국어 번역**: 같은 방식으로 모든 글의 제목·설명을 번역(5건씩 묶어 1회 호출). 대시보드 "원문 보기" 버튼으로 전환
@@ -72,25 +73,25 @@ PORT=8080 CRON="0 * * * *" npm start
 모든 소스는 [`src/sources.js`](src/sources.js) 한 곳에서 관리합니다.
 
 - **RSS/Atom 추가**: `type: 'rss'` 로 `url` 에 피드 주소만 넣으면 됩니다.
-  - GitHub 저장소 릴리스: `https://github.com/<owner>/<repo>/releases.atom`
   - YouTube 채널: `https://www.youtube.com/feeds/videos.xml?channel_id=<채널ID>`
     - 채널ID 는 `UC...` 로 시작. 채널 페이지 소스보기에서 `channel_id` 검색하거나,
       채널 > 정보 > 공유 > 채널 ID 복사로 확인.
 - **RSS 없는 사이트**: `type: 'scrape'` + `linkPattern`(글 경로 정규식) + `base`(도메인).
   목록 페이지에서 해당 패턴에 맞는 링크를 글로 추출합니다(날짜 없는 best-effort).
-- `enabled: false` 로 두면 수집에서 제외됩니다.
+- 한 페이지에 글이 모인 릴리스 노트(xAI)는 `itemSelector` + `entryUp` 으로 항목별 날짜·본문까지 수집.
+- `keywords: /정규식/` 을 넣으면 제목이 맞는 글만 수집 (AI 외 글이 섞이는 소스용).
+- `enabled: false` 로 두면 수집에서 제외되고, 이미 저장된 그 소스 글도 다음 수집 때 정리됩니다(보관함 글 제외).
 
 ### 현재 상태 메모
 
-- **동작 확인됨(12)**: OpenAI, Anthropic(스크래핑), Google(The Keyword·DeepMind),
-  GitHub Blog, Hugging Face, GitHub 릴리스 3종(ollama·langchain·transformers),
-  YouTube 3종(OpenAI·DeepMind·Two Minute Papers).
+- **동작 확인됨(11)**: OpenAI, Anthropic(스크래핑), Google(The Keyword·DeepMind),
+  xAI(Grok) 릴리스 노트(docs.x.ai 스크래핑 — x.ai/news 는 봇 차단 403), Hugging Face,
+  AI타임스(한국어, 하루 30건 안팎), GeekNews(AI 키워드 필터), YouTube 3종(OpenAI·DeepMind·Two Minute Papers).
+- **뺀 소스(10-31)**: GitHub Blog, GitHub 릴리스 3종 — AI 외 글·저장소 공지라서.
 - **기본 비활성**:
-  - `xAI(Grok)` — x.ai 가 봇 차단(HTTP 403)으로 직접 스크래핑을 막음. 공식 RSS/API 가
-    생기거나 우회 방법을 쓰면 `enabled: true`.
   - `Meta AI` — 넣어둔 RSS 주소가 400 반환. 올바른 피드 확인되면 `url` 수정 후 활성화.
-  - `Threads` — 공개 RSS·무료 공식 API 가 사실상 없음. Meta Threads API(앱 심사 필요)나
-    RSS 브리지 서비스를 연결해야 함.
+  - `Threads` — 공개 RSS 없음. 프로필 페이지는 JS 로 글을 불러와 서버로 받으면 본문이 비어 있고,
+    RSSHub 공개 서버는 403. 남의 계정 글을 받으려면 Meta Threads API(개발자 앱 + 앱 심사)가 필요.
 - **Anthropic 스크래핑**: 제목이 가끔 지저분하게(네비게이션 문구 등) 잡힙니다.
   정확도를 높이려면 `src/collector.js` 의 `collectScrape` 에서 Anthropic 전용
   셀렉터를 추가하면 됩니다. (개선 여지 있는 부분)

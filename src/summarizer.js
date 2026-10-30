@@ -44,11 +44,13 @@ export const localSummaryStore = {
 };
 
 const isVideo = (item) => /^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(item.link || '');
+// #앵커 링크는 여러 글이 모인 페이지(xAI 릴리스 노트 등)의 한 항목 → 페이지 전체가 아니라 수집 때 저장한 항목 본문만 씀
+const isSection = (item) => (item.link || '').includes('#');
 
 // 요약할 원문. 기사 페이지를 못 받으면 피드 본문으로 대신하고, 그것도 없으면 예외(재시도 대상)
 async function sourceText(item) {
   const feed = usefulText(item.content);
-  if (isVideo(item) || feed.length >= FEED_ENOUGH) return feed;
+  if (isVideo(item) || isSection(item) || feed.length >= FEED_ENOUGH) return feed;
   try {
     const page = await fetchArticleText(item.link);
     return page.length > feed.length ? page : feed;

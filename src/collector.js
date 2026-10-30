@@ -2,7 +2,7 @@
 import Parser from 'rss-parser';
 import * as cheerio from 'cheerio';
 import { enabledSources } from './sources.js';
-import { saveItems, startRun, finishRun, prune, RETENTION_DAYS } from './storage.js';
+import { saveItems, startRun, finishRun, prune, pruneInactive, RETENTION_DAYS } from './storage.js';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -108,6 +108,18 @@ async function collectRss(source) {
   }).filter((it) => it.link);
 }
 
+// 릴리스 노트 블록 맨 앞의 "October 14" / "Oct 14, 2026" 같은 날짜 → epoch. 연도가 없으면 올해(미래면 작년)
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function leadingDate(text) {
+  const m = /^\s*([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?/.exec(text);
+  const month = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
+  if (month < 0) return null;
+  const now = new Date();
+  let t = new Date(m[3] ? +m[3] : now.getFullYear(), month, +m[2]).getTime();
+  if (!m[3] && t > now.getTime() + 864e5) t = new Date(now.getFullYear() - 1, month, +m[2]).getTime();
+  return t;
+}
+
 // ── RSS 없는 사이트 스크래핑 ───────────────────────────────
 // 두 가지 방식 지원 (source 설정에 따라 자동 선택):
 //   1) 셀렉터 방식(권장): itemSelector 로 각 항목(또는 제목 요소)을 고르고,
@@ -115,6 +127,7 @@ async function collectRss(source) {
 //        - linkSelector 있으면 그 안의 <a>, 없으면 항목이 <a>면 자기 자신,
 //          아니면 가장 가까운 상위 <a> → 내부 첫 <a> 순으로 링크를 찾음.
 //      (Anthropic 처럼 제목에 data-component 같은 안정적 표식이 있을 때 깔끔함)
+//      entryUp 이 있으면 제목에서 그만큼 위 블록의 글을 본문(content)으로, 맨 앞 날짜를 발행일로 씀
 //   2) 링크패턴 방식(fallback): linkPattern 에 맞는 href 링크를 글로 추출.
 async function collectScrape(source) {
   const html = await fetchText(source.url, 'text/html');
@@ -125,7 +138,7 @@ async function collectScrape(source) {
   const seen = new Set();
   const items = [];
 
-  const push = (href, titleRaw) => {
+  const push = (href, titleRaw, extra = {}) => {
     const u = href && httpUrl(href, base);
     if (!u) return;
     const abs = u.toString();
@@ -146,7 +159,8 @@ async function collectScrape(source) {
       link: abs,
       author: null,
       summary: null,
-      published_at: null, // 목록 스크래핑은 날짜가 없는 경우가 많음 → 수집 시각 사용
+      content: extra.content || null,
+      published_at: extra.published_at ?? null, // 목록 스크래핑은 날짜가 없는 경우가 많음 → 수집 시각 사용
     });
   };
 
@@ -164,7 +178,12 @@ async function collectScrape(source) {
       const titleRaw = source.titleSelector
         ? $el.find(source.titleSelector).first().text()
         : $el.text();
-      push($a.attr('href'), titleRaw);
+      let extra;
+      if (source.entryUp) {
+        const entry = $el.parents().eq(source.entryUp - 1).text().replace(/[ \t]+/g, ' ').trim();
+        extra = { content: plain(entry), published_at: leadingDate(entry) };
+      }
+      push($a.attr('href'), titleRaw, extra);
     });
   } else {
     // 2) 링크패턴 방식 (fallback)
@@ -177,8 +196,10 @@ async function collectScrape(source) {
 }
 
 async function collectSource(source) {
-  if (source.type === 'scrape') return collectScrape(source);
-  return collectRss(source);
+  const items = source.type === 'scrape' ? await collectScrape(source) : await collectRss(source);
+  if (!source.keywords) return items;
+  // 범용 소스는 제목에 AI 관련 단어가 있는 글만
+  return items.filter((it) => source.keywords.test(it.title));
 }
 
 // 전체 수집 1회 실행. 자동 수집(cron)과 '지금 수집'이 겹치면 나중 것은 CollectBusyError
@@ -235,7 +256,7 @@ async function runCollect({ quiet = false } = {}) {
     }
   }
 
-  const pruned = prune();
+  const pruned = prune() + pruneInactive(sources.map((s) => s.id));
   finishRun(runId, { newCount, okSources: ok, errSources: err, detail });
   log(`수집 완료 — 신규 ${newCount}건 · 성공 ${ok} · 실패 ${err}${pruned ? ` · 정리 ${pruned}건` : ''}`);
 

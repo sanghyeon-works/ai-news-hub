@@ -275,6 +275,15 @@ export function translationStats() {
   `).get();
 }
 
+// 소스 목록에서 빼거나 끈 소스의 글 정리 (보관함에 넣은 글은 제외)
+export function pruneInactive(activeIds) {
+  if (!activeIds.length) return 0;
+  const marks = activeIds.map(() => '?').join(',');
+  return Number(db.prepare(`
+    DELETE FROM items WHERE saved_at IS NULL AND source_id NOT IN (${marks})
+  `).run(...activeIds).changes);
+}
+
 // 오래된 글 정리 (보관함에 넣은 글은 제외)
 //   - 발행일 있는 글: 발행일이 보관 기간보다 오래되면 삭제
 //   - 날짜 없는 스크래핑 글: 소스 목록에서 사라진 지(seen_at) 보관 기간이 지나면 삭제.

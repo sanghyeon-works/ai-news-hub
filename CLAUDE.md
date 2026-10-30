@@ -6,7 +6,7 @@
 
 ## 프로젝트 한 줄 요약
 
-OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시간마다 자동 수집**해
+OpenAI·Anthropic·Google·xAI·Hugging Face·AI타임스·GeekNews·YouTube 등의 소식을 **2시간마다 자동 수집**해
 웹 대시보드로 보여주는 Node.js(Express) 서버. DB 는 Node 내장 `node:sqlite` (별도 설치 없음).
 
 - 실행: `npm install` → `npm start` → http://localhost:3000
@@ -24,8 +24,8 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 
 ## 수집 기준 (자주 헷갈리는 부분)
 
-- **키워드/주제 필터는 없다.** `src/sources.js` 에 `enabled: true` 로 등록된 소스의 새 글을 **전부** 가져옴.
-  제목에 "AI" 가 있는지 여부는 무관. 그래서 GitHub Blog 처럼 범용 소스는 AI 무관 글도 섞임.
+- 기본은 `src/sources.js` 에 `enabled: true` 로 등록된 소스의 새 글을 **전부** 가져옴.
+  예외: `keywords` 정규식이 있는 소스(GeekNews)는 제목이 맞는 글만. 사용자 목적은 "AI 소식 파악" → AI 외 글이 많은 소스는 빼거나 필터.
 - 형식 조건만 있음: RSS 는 링크 있는 글만, 스크래핑(Anthropic)은 제목 3자 이상·최대 40개.
 - 중복 제거: `소스ID::guid(또는 링크)` 를 PK 로 `INSERT OR IGNORE`.
 - 보관: **14일**(`RETENTION_DAYS`). 발행일이 14일 지난 글은 수집 단계에서 아예 저장 안 하고, 저장된 글도 `prune` 으로 삭제.
@@ -33,7 +33,8 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
   (수집시각 기준으로 지우면 다음 수집 때 '신규'로 다시 들어오기 때문).
 - **보관함**: `saved_at` 이 있는 글은 정리 대상에서 제외. 카드의 "보관" 체크박스 → `POST /api/save {id, saved}`,
   "★ 보관함" 탭 → `GET /api/items?saved=1` (보관한 순 정렬).
-- 비활성 소스: xAI(403 봇차단), Meta AI(RSS 400), Threads(공개 RSS/무료 API 없음).
+- 비활성 소스: Meta AI(RSS 400), Threads(JS 렌더링이라 서버로 받으면 본문 없음, RSSHub 403, 공식 API 는 앱 심사 필요 — 사용자에게 설명함).
+- 소스를 빼거나 끄면 `pruneInactive` 가 그 소스 글을 다음 수집 때 삭제(보관함 글 제외).
 
 ## 2026-10-28 작업 내역 (유튜브 AI 요약 기능)
 
@@ -79,6 +80,12 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 - `collector.js`: 모든 소스의 피드 본문을 `content` 에 저장. `storage.pendingSummaries` 는 content 없는 글도 대상, link 반환, 보관함 글 우선.
 - `ai-jobs.js`/`remote-ai.js`: 순서를 **번역 → 요약**으로 변경 (요약 대기가 많아도 제목은 금방 한국어가 되게).
 
+### 같은 날 소스 정리
+- 뺌: GitHub Blog, GitHub 릴리스 3종. 추가: AI타임스(요약 o, 제목 한국어라 번역은 자동 skip), GeekNews(제목 AI 키워드 필터),
+  xAI 는 x.ai/news(403) 대신 `docs.x.ai/docs/release-notes` 스크래핑 — `entryUp` 으로 항목 블록의 날짜("October 27")·본문 수집,
+  링크가 `#앵커` 라 요약 시 페이지 재요청 안 함.
+- 사용자가 고르지 않은 추천 후보(참고): Hacker News AI 인기글(hnrss), Simon Willison, MIT Tech Review AI, Mistral.
+
 ## 중요한 결정 / 제약 — 이어서 작업할 때 지킬 것
 
 - **영상 자막은 사용하지 않는다.** 유튜브 player API 를 안드로이드 앱 클라이언트로 위장해 자막을 받는 방식을
@@ -105,7 +112,7 @@ OpenAI·Anthropic·Google·GitHub·Hugging Face·YouTube 등의 소식을 **2시
 - [x] README 탭 설치 안내를 Termux 기본 Node + Claude Code 2.1.112 방식으로 교체, `remote-ai` 사용법 추가.
 - 메모: `/api/ai/:op` 는 작업별 인자 검사 + try/catch 필수 (Express 4 는 async 예외를 못 잡아 잘못된 요청 하나로 서버가 죽던 버그 수정, 10-30).
 - [ ] 커밋/푸시는 사용자 요청 시에만 (origin: `shju0924-ai/ai-news-hub`, 첫 커밋 `4e9608f` 있음).
-- [ ] 선택: GeekNews(news.hada.io RSS) 소스 추가, 범용 소스용 AI 키워드 필터 — 사용자에게 제안만 해 둔 상태.
+- [x] GeekNews + AI 키워드 필터 (10-31).
 
 ## 다른 노트북에서 이어서 할 때
 
