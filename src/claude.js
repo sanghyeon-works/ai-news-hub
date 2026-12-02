@@ -2,14 +2,21 @@
 //
 // 환경변수:
 //   CLAUDE_BIN - claude 실행 파일 경로 (기본 'claude')
+//   CLAUDE_LOCK / LOCK_STALE_MIN / LOCK_WAIT_MIN - 공유 잠금 설정 (src/claude-lock.js)
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
+import { withClaudeLock } from './claude-lock.js';
 
 const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
 const IS_WIN = process.platform === 'win32';
 
 // claude -p 실행. 프롬프트는 stdin 으로 넘김 (명령줄 길이 제한 회피)
-export function runClaude(prompt, { model = 'haiku', timeoutMs = 120000 } = {}) {
+// 같은 기기의 다른 프로젝트(book-graph-hub)와 겹치지 않도록 공유 잠금 안에서 실행 — 잠금 대기 시간은 timeoutMs 에 포함되지 않음
+export function runClaude(prompt, opts = {}) {
+  return withClaudeLock('ai-news-hub', () => spawnClaude(prompt, opts));
+}
+
+function spawnClaude(prompt, { model = 'haiku', timeoutMs = 120000 } = {}) {
   // --tools "" : 도구 없이 답만 받음. Windows 는 shell 경유라 빈 인자를 따옴표로 감싸야 함
   const args = ['-p', '--model', model, '--tools', IS_WIN ? '""' : '', '--no-session-persistence', '--output-format', 'text'];
   return new Promise((resolve, reject) => {

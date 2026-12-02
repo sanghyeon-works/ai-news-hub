@@ -51,6 +51,16 @@ npm run collect
 | `TRANSLATE_MODEL` | `haiku` | 번역 모델 |
 | `TRANSLATE_BATCH` | `5` | claude 1회 호출에 묶어 번역할 글 수 |
 | `TRANSLATE_MAX_PER_RUN` | `0` | 수집 1회당 번역할 최대 글 수. `0` 이면 제한 없이 새로 수집된 글을 전부 번역 |
+| `CLAUDE_LOCK` | `~/.claude-lock` | 공유 잠금 파일 (아래 참고) |
+| `LOCK_STALE_MIN` | `15` | 이보다 오래된 잠금은 죽은 프로세스가 남긴 것으로 보고 치움 |
+| `LOCK_WAIT_MIN` | `20` | 잠금을 기다리는 최대 시간 |
+
+### 공유 잠금 (`~/.claude-lock`)
+
+같은 기기에서 [book-graph-hub](https://github.com/sanghyeon-works/book-graph-hub)(독서 모임 프로젝트)도 claude 를 부릅니다.
+둘이 동시에 claude 를 띄우면 낡은 탭이 버벅이고 Pro 사용량이 한꺼번에 몰리므로, claude 를 부르기 전에 이 파일을 만들어
+차지하고 끝나면 지웁니다. 이미 있으면 다른 쪽이 끝날 때까지 기다립니다(로그에 `[잠금] ... 기다리는 중`).
+두 프로젝트가 **같은 경로**를 써야 하므로 `CLAUDE_LOCK` 을 바꾸면 양쪽 모두 바꾸세요.
 
 예) 포트 8080 + 1시간마다:
 

@@ -2,7 +2,7 @@
 
 다른 PC/노트북의 Claude 세션이 이어서 작업할 수 있도록 지금까지의 변경 내용과 방향성을 정리한 문서.
 사용법·설치법 자체는 [README.md](README.md) 에 있으니 여기서는 **맥락·결정·남은 일**만 다룬다.
-(최종 갱신: 2026-10-31)
+(최종 갱신: 2026-12-02)
 
 ## 프로젝트 한 줄 요약
 
@@ -15,7 +15,7 @@ OpenAI·Anthropic·Google·xAI·Hugging Face·AI타임스·GeekNews·YouTube 등
 
 ## 최종 목표 (사용자 방향성)
 
-1. **갤럭시 탭에서 서버를 상시 실행** (Termux → proot-distro 우분투 안에서 Node + 서버)
+1. **갤럭시 탭에서 서버를 상시 실행** (proot 없이 Termux 기본 Node + Claude Code 2.1.112 — 아래 "중요한 결정" 참고)
 2. **휴대폰(다른 와이파이/LTE)에서 접속** → Tailscale 사용. 기기마다 고정 `100.x.x.x` 주소라
    휴대폰·탭의 네트워크가 바뀌어도 같은 주소로 접속됨. 포트포워딩·공개 터널은 비추천
    (대시보드에 인증이 없어 "지금 수집" 버튼까지 누구나 누를 수 있음).
@@ -92,10 +92,14 @@ OpenAI·Anthropic·Google·xAI·Hugging Face·AI타임스·GeekNews·YouTube 등
   시도했으나 Claude Code 안전 검사(봇 차단 우회)에 막혔고 그 방향은 포기함. 공식 Data API 로는 남의 영상
   자막을 받을 수 없음. → 요약 원문은 **공식 RSS 의 제목 + 설명**만. 설명이 짧은(링크 제외 40자 미만) 영상은
   `skip`. 자막 기반 요약을 원하면 사용자가 yt-dlp 등을 직접 판단해 도입해야 함(정책 리스크 안내 필요).
-- **구독 사용량 보호**: Pro 한도는 claude.ai·다른 Claude Code 사용과 공유. 그래서 Haiku 기본, 회차당 5건,
-  실패 시 즉시 중단, 최대 3회 재시도. 이 보수적 기본값을 함부로 늘리지 말 것.
-- Claude Code 는 Termux 에서 직접 안 돌 가능성이 높음(glibc 없음) → **proot-distro 우분투 안에서**
-  서버와 claude 를 함께 실행하는 구조. 공식 지원 환경은 아님.
+- **구독 사용량 보호**: Pro 한도는 claude.ai·다른 Claude Code 사용과 공유. 그래서 Haiku 기본, 실패 시 즉시 중단,
+  최대 3회 재시도. 회차당 개수는 10-31 사용자 요청으로 **제한 없음**(`SUMMARY_MAX_PER_RUN`·`TRANSLATE_MAX_PER_RUN` 기본 0) —
+  사용량이 빠듯하면 이 값으로 줄이도록 안내. 모델·재시도 등 나머지 보수적 기본값은 함부로 늘리지 말 것.
+- **공유 잠금(`~/.claude-lock`, 12-02)**: 같은 탭에서 형제 프로젝트 `../book-graph-hub`(독서 모임 프로젝트, 포트 3001)도
+  claude 를 부름. 두 프로젝트가 같은 잠금 파일로 **기기 전체에서 claude 를 한 번에 하나만** 실행
+  (`src/claude-lock.js` — book-graph-hub 의 같은 파일과 방식을 맞출 것). 잠금 대기는 claude 시간 초과에 포함되지 않음.
+- (폐기된 계획) 처음엔 Claude Code 가 Termux 에서 직접 안 돌 거라 보고 proot-distro 우분투 안에서 실행하려 했으나,
+  아래 32비트 탭 사정으로 proot 없이 Termux 기본 Node 로 바꿈.
 - **사용자의 실제 탭은 SM-P585(갤럭시 탭 A 10.1, 2016) — 안드로이드가 32비트 전용**(abilist `armeabi-v7a`).
   nodesource Node·최신 Claude Code(2.1.113~ 네이티브 바이너리)는 arm64/x64 만 지원 → proot 우분투 방식 불가.
   해결: proot 없이 **Termux 기본 `nodejs-lts`(v24.22.1)** + **순수 JS 마지막 버전 Claude Code 2.1.112**
@@ -109,6 +113,10 @@ OpenAI·Anthropic·Google·xAI·Hugging Face·AI타임스·GeekNews·YouTube 등
 ## 남은 일 / 다음 후보
 
 - [ ] 탭: 재부팅 후 자동 시작 확인. (탭에서 번역·유튜브 요약이 도는 것은 10-31 확인, 기사 요약은 미확인)
+- [x] 공유 잠금 `~/.claude-lock` (12-02). PC 에서 book-graph-hub 와 서로 기다리는 것 확인(실제 claude 호출 없이 잠금만 시험).
+  탭에서 두 서버를 함께 돌리는 것은 미확인.
+- [ ] 레포를 GitHub 올가니제이션 `sanghyeon-works` 로 옮길 예정(사용자가 직접). 옮기면 README 의 clone 주소,
+  PC·탭의 `git remote`, 탭의 fine-grained 토큰(Resource owner = sanghyeon-works)을 바꿔야 함.
 - [x] README 탭 설치 안내를 Termux 기본 Node + Claude Code 2.1.112 방식으로 교체, `remote-ai` 사용법 추가.
 - 메모: `/api/ai/:op` 는 작업별 인자 검사 + try/catch 필수 (Express 4 는 async 예외를 못 잡아 잘못된 요청 하나로 서버가 죽던 버그 수정, 10-30).
 - [ ] 커밋/푸시는 사용자 요청 시에만 (origin: `shju0924-ai/ai-news-hub`, 첫 커밋 `4e9608f` 있음).
